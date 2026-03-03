@@ -1,5 +1,6 @@
 #include "vlk/pipeline.hpp"
 #include "vlk/device.hpp"
+#include "vlk/descriptor_set_layout.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -10,7 +11,8 @@ Pipeline::Pipeline(const Device& device,
                    std::span<const VkPipelineShaderStageCreateInfo> stages,
                    VkFormat color_attachment_format,
                    const VkVertexInputBindingDescription& vertex_binding_desc,
-                   std::span<const VkVertexInputAttributeDescription> vertex_attribute_descs) :
+                   std::span<const VkVertexInputAttributeDescription> vertex_attribute_descs,
+                   const DescriptorSetLayout& desc_set_layout) :
     device_{ device }
 {
     const VkPipelineRenderingCreateInfo rendering_create_info = {
@@ -44,7 +46,7 @@ Pipeline::Pipeline(const Device& device,
         .rasterizerDiscardEnable = VK_FALSE,
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_CLOCKWISE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
         .depthBiasEnable = VK_FALSE,
         .depthBiasSlopeFactor = 1.0f,
         .lineWidth = 1.0f
@@ -78,10 +80,11 @@ Pipeline::Pipeline(const Device& device,
     };
 
     const VkPipelineLayoutCreateInfo layout_create_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1,
+        .pSetLayouts = desc_set_layout.ptr()
     };
-    VkPipelineLayout layout;
-    VkResult result = vkCreatePipelineLayout(device, &layout_create_info, nullptr, &layout);
+    VkResult result = vkCreatePipelineLayout(device, &layout_create_info, nullptr, &layout_);
     if (result != VK_SUCCESS) {
         throw std::runtime_error{ "Failed to create Vulkan pipeline layout." };
     }
@@ -98,17 +101,16 @@ Pipeline::Pipeline(const Device& device,
         .pMultisampleState = &multisample_create_info,
         .pColorBlendState = &color_blend_create_info,
         .pDynamicState = &dynamic_state_create_info,
-        .layout = layout
+        .layout = layout_
     };
     result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr, &handle_);
     if (result != VK_SUCCESS) {
         throw std::runtime_error{ "Failed to create Vulkan pipeline." };
     }
-
-    vkDestroyPipelineLayout(device, layout, nullptr);
 }
 
 Pipeline::~Pipeline() {
+    vkDestroyPipelineLayout(device_, layout_, nullptr);
     vkDestroyPipeline(device_, handle_, nullptr);
 }
 

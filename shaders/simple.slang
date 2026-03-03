@@ -8,10 +8,16 @@ struct VertexOutput {
     float3 color;
 };
 
+struct UniformBuffer {
+    float4x4 mvp;
+};
+
+ConstantBuffer<UniformBuffer> ubo;
+
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input) {
     VertexOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
+    output.position = mul(ubo.mvp, float4(input.position, 0.0, 1.0));
     output.color = input.color;
     return output;
 }

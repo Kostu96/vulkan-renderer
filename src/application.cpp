@@ -1,10 +1,12 @@
 #include "application.hpp"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <print>
 #include <ranges>
@@ -95,6 +97,17 @@ const std::array<uint16_t, 6> indices = {
     0, 1, 2, 2, 3, 0
 };
 
+struct Uniforms {
+    glm::mat4 mvp;
+};
+
+const VkDescriptorSetLayoutBinding desc_set_layout_binding = {
+    .binding = 0,
+    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+    .descriptorCount = 1,
+    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT
+};
+
 }
 
 Application::Application() :
@@ -112,22 +125,34 @@ Application::Application() :
     vk_surface_caps_{ vk_device_.get_physical_device().get_surface_capabilities(vk_surface_) },
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ create_swapchain() },
+    vk_desc_set_layouts_{ create_desc_set_layouts() },
     vk_pipeline_{ create_pipeline() },
     vk_vertex_buffer_{ vk_memory_allocator_, vertices.size() * sizeof(Vertex),
                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0 },
     vk_index_buffer_{ vk_memory_allocator_, indices.size() * sizeof(uint16_t),
                       VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0 },
-    vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) }
+    vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
+    vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT },
+    vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layouts_) }
 {
     // TODO(Kostu): this check happens too late, need to wrap SDL_Window for this
     if (!window_) {
         throw std::runtime_error(std::format("Window creation failed: {}", SDL_GetError()));
     }
 
+    vk_render_semaphores_.reserve(vk_swapchain_.get_image_count());
     for (uint32_t i = 0; i < vk_swapchain_.get_image_count(); ++i) {
         vk_render_semaphores_.emplace_back(vk_device_);
     }
+
+    vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
+    vk_present_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
+    vk_draw_fences_.reserve(NUM_FRAMES_IN_FLIGHT);
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
+        vk_uniform_buffers_.emplace_back(vk_memory_allocator_,
+                                         static_cast<VkDeviceSize>(sizeof(Uniforms)),
+                                         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                         VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         vk_present_semaphores_.emplace_back(vk_device_);
         vk_draw_fences_.emplace_back(vk_device_, true);
     }
@@ -158,10 +183,31 @@ Application::Application() :
     vk_queue_.wait_idle();
 
     vk_staging_cmd_pool_.free_command_buffers(staging_cmd_buffers);
+
+    for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
+        const VkDescriptorBufferInfo desc_buffer_info = {
+            .buffer = vk_uniform_buffers_[i],
+            .offset = 0,
+            .range = VK_WHOLE_SIZE
+        };
+        const VkWriteDescriptorSet write_desc_set = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = vk_desc_sets_[i],
+            .dstBinding = 0,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .pBufferInfo = &desc_buffer_info
+        };
+        vkUpdateDescriptorSets(vk_device_, 1, &write_desc_set, 0, nullptr);
+    }
 }
 
 Application::~Application() {
     vk_device_.wait_idle();
+
+    //vk_descriptor_pool_.free_descriptor_sets(vk_desc_sets_); // Not needed?
+    vk_cmd_pool_.free_command_buffers(vk_cmd_buffers_);
 }
 
 void Application::update() {
@@ -176,8 +222,24 @@ void Application::update() {
     }
 
     const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index];
-    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view);
+    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index]);
 
+    static auto startTime = std::chrono::high_resolution_clock::now();
+
+    auto currentTime = std::chrono::high_resolution_clock::now();
+    float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
+
+    glm::mat4 model = rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    glm::mat4 view = lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    glm::mat4 proj = glm::perspective(
+        glm::radians(45.0f),
+        static_cast<float>(vk_frame_extent_.width) / static_cast<float>(vk_frame_extent_.height), 0.1f, 10.0f);
+    proj[1][1] *= -1;
+    Uniforms ubo;
+    ubo.mvp = proj * view * model;
+    void* ubo_ptr = vk_uniform_buffers_[frame_index].get_mapped_ptr();
+    memcpy(ubo_ptr, &ubo, sizeof(Uniforms));
+    
     vk_draw_fences_[frame_index].reset();
 
     vk_queue_.submit(current_cmd_buffer,
@@ -278,7 +340,7 @@ vlk::Swapchain Application::create_swapchain() {
     return { vk_device_, vk_surface_, vk_surface_caps_, vk_surface_format_, image_count, vk_frame_extent_ };
 }
 
-vlk::Pipeline Application::create_pipeline() {
+vlk::Pipeline Application::create_pipeline() const {
     vlk::ShaderModule shader_module{ vk_device_, "shaders/simple.spv" };
 
     std::vector<VkPipelineShaderStageCreateInfo> stages(2);
@@ -316,10 +378,21 @@ vlk::Pipeline Application::create_pipeline() {
              stages,
              vk_surface_format_.format,
              vertex_binding_description,
-             vertex_attribute_descriptions };
+             vertex_attribute_descriptions,
+             vk_desc_set_layouts_[0] };
 }
 
-void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImage image, VkImageView image_view) {
+std::vector<vlk::DescriptorSetLayout> Application::create_desc_set_layouts() {
+    std::vector<vlk::DescriptorSetLayout> layouts;
+    layouts.reserve(NUM_FRAMES_IN_FLIGHT);
+    for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
+        layouts.emplace_back(vk_device_, std::span{ &desc_set_layout_binding, 1 });
+    }
+
+    return layouts;
+}
+
+void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImage image, VkImageView image_view, VkDescriptorSet desc_set) {
     cmd_buffer.begin();
 
     transition_image_layout(cmd_buffer,
@@ -333,7 +406,7 @@ void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImag
 
     cmd_buffer.begin_rendering({ 0.0f, 0.0f, 0.0f, 1.0f }, image_view, vk_frame_extent_);
 
-    vkCmdBindPipeline(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_);
+    cmd_buffer.bind_pipeline(vk_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
 
     VkViewport viewport = { 0.0f, 0.0f, static_cast<float>(vk_frame_extent_.width), static_cast<float>(vk_frame_extent_.height), 0.0f, 1.0f };
     vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
@@ -345,9 +418,11 @@ void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImag
 
     vkCmdBindIndexBuffer(cmd_buffer, vk_index_buffer_, 0, VK_INDEX_TYPE_UINT16);
 
+    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
+
     vkCmdDrawIndexed(cmd_buffer, indices.size(), 1, 0, 0, 0);
 
-    vkCmdEndRendering(cmd_buffer);
+    cmd_buffer.end_rendering();
 
     transition_image_layout(cmd_buffer,
         image,

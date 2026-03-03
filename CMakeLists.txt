@@ -18,6 +18,10 @@ set(APP_SOURCES
     src/vlk/command_buffer.hpp
     src/vlk/command_pool.cpp
     src/vlk/command_pool.hpp
+    src/vlk/descriptor_pool.cpp
+    src/vlk/descriptor_pool.hpp
+    src/vlk/descriptor_set_layout.cpp
+    src/vlk/descriptor_set_layout.hpp
     src/vlk/device.cpp
     src/vlk/device.hpp
     src/vlk/fence.cpp

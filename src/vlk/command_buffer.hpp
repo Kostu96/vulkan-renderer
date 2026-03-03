@@ -6,16 +6,22 @@
 namespace vlk {
 
 class Buffer;
+class Pipeline;
 
 class CommandBuffer final :
     NonCopyable {
 public:
     void begin(VkCommandBufferUsageFlags flags = {}) const;
+
     void end() const;
 
     void begin_rendering(VkClearValue clear_color,
                          VkImageView image_view,
                          VkExtent2D render_extent) const noexcept;
+
+    void end_rendering() const noexcept;
+
+    void bind_pipeline(const Pipeline& pipeline, VkPipelineBindPoint bind_point) const noexcept;
 
     void copy_buffer(const Buffer& src_buffer, const Buffer& dst_buffer) const noexcept;
 

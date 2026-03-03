@@ -2,6 +2,8 @@
 #include "vlk/buffer.hpp"
 #include "vlk/command_buffer.hpp"
 #include "vlk/command_pool.hpp"
+#include "vlk/descriptor_pool.hpp"
+#include "vlk/descriptor_set_layout.hpp"
 #include "vlk/device.hpp"
 #include "vlk/fence.hpp"
 #include "vlk/instance.hpp"

@@ -3,6 +3,7 @@
 #include "vlk/buffer.hpp"
 #include "vlk/command_pool.hpp"
 #include "vlk/device.hpp"
+#include "vlk/pipeline.hpp"
 
 #include <stdexcept>
 
@@ -46,6 +47,14 @@ void CommandBuffer::begin_rendering(VkClearValue clear_color,
         .pColorAttachments = &attachment_info
     };
     vkCmdBeginRendering(handle_, &rendering_info);
+}
+
+void CommandBuffer::end_rendering() const noexcept {
+    vkCmdEndRendering(handle_);
+}
+
+void CommandBuffer::bind_pipeline(const Pipeline& pipeline, VkPipelineBindPoint bind_point) const noexcept {
+    vkCmdBindPipeline(handle_, bind_point, pipeline);
 }
 
 void CommandBuffer::copy_buffer(const Buffer& src_buffer, const Buffer& dst_buffer) const noexcept {

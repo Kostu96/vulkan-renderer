@@ -17,6 +17,8 @@ public:
 
     void begin_rendering(VkClearValue clear_color,
                          VkImageView image_view,
+                         VkClearValue clear_depth,
+                         VkImageView depth_image_view,
                          VkExtent2D render_extent) const noexcept;
 
     void end_rendering() const noexcept;

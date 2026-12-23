@@ -31,6 +31,15 @@ VkPhysicalDeviceMemoryProperties PhysicalDevice::get_memory_properties() const n
     return props.memoryProperties;
 }
 
+VkFormatProperties PhysicalDevice::get_format_properties(VkFormat format) const noexcept {
+    VkFormatProperties2 props = {
+        .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2
+    };
+    vkGetPhysicalDeviceFormatProperties2(handle_, format, &props);
+
+    return props.formatProperties;
+}
+
 std::vector<VkExtensionProperties> PhysicalDevice::get_extension_properties() const {
     uint32_t count = 0;
     VkResult result = vkEnumerateDeviceExtensionProperties(handle_, nullptr, &count, nullptr);

@@ -29,6 +29,8 @@ void CommandBuffer::end() const {
 
 void CommandBuffer::begin_rendering(VkClearValue clear_color,
                                     VkImageView image_view,
+                                    VkClearValue clear_depth,
+                                    VkImageView depth_image_view,
                                     VkExtent2D render_extent) const noexcept {
     const VkRenderingAttachmentInfo attachment_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -39,12 +41,22 @@ void CommandBuffer::begin_rendering(VkClearValue clear_color,
         .clearValue = clear_color
     };
 
+    const VkRenderingAttachmentInfo depth_attachment_info = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = depth_image_view,
+        .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .clearValue = clear_depth
+    };
+
     const VkRenderingInfo rendering_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
         .renderArea = {.offset = { 0, 0 }, .extent = render_extent },
         .layerCount = 1,
         .colorAttachmentCount = 1,
-        .pColorAttachments = &attachment_info
+        .pColorAttachments = &attachment_info,
+        .pDepthAttachment = &depth_attachment_info
     };
     vkCmdBeginRendering(handle_, &rendering_info);
 }

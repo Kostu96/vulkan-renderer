@@ -16,6 +16,8 @@ public:
     Pipeline(const Device& device,
              std::span<const VkPipelineShaderStageCreateInfo> stages,
              VkFormat color_attachment_format,
+             VkFormat depth_attachment_format,
+             VkCompareOp depth_compare_op,
              const VkVertexInputBindingDescription& vertex_binding_desc,
              std::span<const VkVertexInputAttributeDescription> vertex_attribute_descs,
              const DescriptorSetLayout& desc_set_layout,

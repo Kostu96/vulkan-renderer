@@ -13,6 +13,8 @@ public:
 
     VkPhysicalDeviceMemoryProperties get_memory_properties() const noexcept;
 
+    VkFormatProperties get_format_properties(VkFormat format) const noexcept;
+
     std::vector<VkExtensionProperties> get_extension_properties() const;
 
     std::vector<VkQueueFamilyProperties> get_queue_family_properties() const;

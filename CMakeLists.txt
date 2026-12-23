@@ -35,6 +35,8 @@ set(PRIVATE_SOURCES
     src/vlk/device.hpp
     src/vlk/fence.cpp
     src/vlk/fence.hpp
+    src/vlk/image.cpp
+    src/vlk/image.hpp
     src/vlk/instance.cpp
     src/vlk/instance.hpp
     src/vlk/memory_allocator.cpp

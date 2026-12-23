@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -24,6 +25,8 @@ constexpr uint32_t SWAPCHAIN_IMAGE_COUNT = 3;
 constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_4;
 constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
 constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
+constexpr uint32_t MAX_MATERIALS = 4096;
+constexpr uint32_t INITIAL_DRAW_CAPACITY = 1024;
 
 const std::vector<const char*> required_device_extensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME
@@ -115,21 +118,47 @@ struct FrameUniforms {
     alignas(16) glm::vec3 sun_radiance;
 };
 
-struct DrawConstants {
+// GpuDrawData and GpuMaterial match the std430 layouts of DrawData and Material in the shader: a
+// struct's array stride is rounded up to its largest member alignment, 16 bytes for float3/float4x4.
+struct alignas(16) GpuDrawData {
     glm::mat4 model;
+    uint32_t material_index;
+};
+static_assert(sizeof(GpuDrawData) == 80);
+
+struct alignas(16) GpuMaterial {
+    glm::vec3 base_color;
+};
+static_assert(sizeof(GpuMaterial) == 16);
+
+constexpr uint32_t FRAME_UNIFORMS_BINDING = 0;
+constexpr uint32_t DRAW_DATA_BINDING = 1;
+constexpr uint32_t MATERIALS_BINDING = 2;
+
+const std::array desc_set_layout_bindings = {
+    VkDescriptorSetLayoutBinding{
+        .binding = FRAME_UNIFORMS_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT
+    },
+    VkDescriptorSetLayoutBinding{
+        .binding = DRAW_DATA_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT
+    },
+    VkDescriptorSetLayoutBinding{
+        .binding = MATERIALS_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+    }
 };
 
-const VkDescriptorSetLayoutBinding desc_set_layout_binding = {
-    .binding = 0,
-    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-    .descriptorCount = 1,
-    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT
-};
-
-const VkPushConstantRange draw_constants_range = {
-    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-    .offset = 0,
-    .size = sizeof(DrawConstants)
+const std::array descriptor_pool_sizes = {
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = NUM_FRAMES_IN_FLIGHT },
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * NUM_FRAMES_IN_FLIGHT }
 };
 
 struct GpuMesh {
@@ -151,6 +180,8 @@ public:
 
     MeshHandle create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices);
 
+    MaterialHandle create_material(const Material& material);
+
     void render(const FrameDesc& frame);
 private:
     vlk::PhysicalDevice choose_physical_device_and_queue_family();
@@ -159,7 +190,10 @@ private:
     bool recreate_swapchain();
     void create_depth_image();
     vlk::Pipeline create_pipeline() const;
-    void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size);
+    vlk::Buffer create_draw_buffer(uint32_t capacity) const;
+    void write_descriptor_set(uint32_t frame_index) const;
+    void upload_draw_data(std::span<const Draw> draws);
+    void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset = 0);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                            VkImage image,
                            VkImageView image_view,
@@ -181,7 +215,10 @@ private:
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::Pipeline vk_pipeline_;
     std::vector<GpuMesh> meshes_;
+    vlk::Buffer vk_material_buffer_;
+    uint32_t material_count_ = 0;
     std::vector<vlk::Buffer> vk_uniform_buffers_;
+    std::vector<std::optional<vlk::Buffer>> vk_draw_buffers_;
     std::vector<vlk::CommandBuffer> vk_cmd_buffers_;
     std::vector<vlk::Fence> vk_draw_fences_;
     std::vector<vlk::Semaphore> vk_present_semaphores_;
@@ -202,15 +239,20 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_memory_allocator_{ vk_instance_, vk_device_, VULKAN_API_VERSION },
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
-    vk_desc_set_layout_{ vk_device_, std::span{ &desc_set_layout_binding, 1 } },
+    vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
     vk_pipeline_{ create_pipeline() },
+    vk_material_buffer_{ vk_memory_allocator_,
+                         MAX_MATERIALS * sizeof(GpuMaterial),
+                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                         0 },
     vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
-    vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT },
+    vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT, descriptor_pool_sizes },
     vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layout_, NUM_FRAMES_IN_FLIGHT) }
 {
     create_depth_image();
 
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
+    vk_draw_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_present_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_fences_.reserve(NUM_FRAMES_IN_FLIGHT);
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
@@ -218,26 +260,13 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
                                          static_cast<VkDeviceSize>(sizeof(FrameUniforms)),
                                          VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                          VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+        vk_draw_buffers_.emplace_back(create_draw_buffer(INITIAL_DRAW_CAPACITY));
         vk_present_semaphores_.emplace_back(vk_device_);
         vk_draw_fences_.emplace_back(vk_device_, true);
     }
 
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
-        const VkDescriptorBufferInfo desc_buffer_info = {
-            .buffer = vk_uniform_buffers_[i],
-            .offset = 0,
-            .range = VK_WHOLE_SIZE
-        };
-        const VkWriteDescriptorSet write_desc_set = {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = vk_desc_sets_[i],
-            .dstBinding = 0,
-            .dstArrayElement = 0,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-            .pBufferInfo = &desc_buffer_info
-        };
-        vkUpdateDescriptorSets(vk_device_, 1, &write_desc_set, 0, nullptr);
+        write_descriptor_set(i);
     }
 }
 
@@ -275,12 +304,25 @@ MeshHandle Renderer::Impl::create_mesh(std::span<const Vertex> vertices, std::sp
     return { static_cast<std::uint32_t>(meshes_.size() - 1) };
 }
 
+MaterialHandle Renderer::Impl::create_material(const Material& material) {
+    if (material_count_ == MAX_MATERIALS) {
+        throw std::length_error{ "Material limit reached." };
+    }
+
+    const GpuMaterial gpu_material{ .base_color = material.base_color };
+    upload_to_buffer(vk_material_buffer_, &gpu_material, sizeof(GpuMaterial), material_count_ * sizeof(GpuMaterial));
+
+    return { material_count_++ };
+}
+
 void Renderer::Impl::render(const FrameDesc& frame) {
     if (swapchain_out_of_date_ && !recreate_swapchain()) {
         return;
     }
 
     vk_draw_fences_[frame_index_].wait();
+
+    upload_draw_data(frame.draws);
 
     auto next_image = vk_swapchain_.acquire_next_image(vk_present_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
@@ -438,7 +480,7 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
         .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
     };
 
-    std::array<VkVertexInputAttributeDescription, 3> vertex_attribute_descriptions = {
+    std::array<VkVertexInputAttributeDescription, 2> vertex_attribute_descriptions = {
         VkVertexInputAttributeDescription{
             .location = 0,
             .binding = 0,
@@ -450,12 +492,6 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
             .binding = 0,
             .format = VK_FORMAT_R32G32B32_SFLOAT,
             .offset = offsetof(Vertex, normal)
-        },
-        VkVertexInputAttributeDescription{
-            .location = 2,
-            .binding = 0,
-            .format = VK_FORMAT_R32G32B32_SFLOAT,
-            .offset = offsetof(Vertex, color)
         }
     };
 
@@ -466,11 +502,89 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
              VK_COMPARE_OP_GREATER,
              vertex_binding_description,
              vertex_attribute_descriptions,
-             vk_desc_set_layout_,
-             std::span{ &draw_constants_range, 1 } };
+             vk_desc_set_layout_ };
 }
 
-void Renderer::Impl::upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size) {
+vlk::Buffer Renderer::Impl::create_draw_buffer(uint32_t capacity) const {
+    return { vk_memory_allocator_,
+             capacity * sizeof(GpuDrawData),
+             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+             VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT };
+}
+
+void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
+    const VkDescriptorBufferInfo frame_uniforms_info = {
+        .buffer = vk_uniform_buffers_[frame_index],
+        .offset = 0,
+        .range = VK_WHOLE_SIZE
+    };
+    const VkDescriptorBufferInfo draw_data_info = {
+        .buffer = *vk_draw_buffers_[frame_index],
+        .offset = 0,
+        .range = VK_WHOLE_SIZE
+    };
+    const VkDescriptorBufferInfo materials_info = {
+        .buffer = vk_material_buffer_,
+        .offset = 0,
+        .range = VK_WHOLE_SIZE
+    };
+
+    const VkDescriptorSet desc_set = vk_desc_sets_[frame_index];
+    const std::array writes = {
+        VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = desc_set,
+            .dstBinding = FRAME_UNIFORMS_BINDING,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .pBufferInfo = &frame_uniforms_info
+        },
+        VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = desc_set,
+            .dstBinding = DRAW_DATA_BINDING,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo = &draw_data_info
+        },
+        VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = desc_set,
+            .dstBinding = MATERIALS_BINDING,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo = &materials_info
+        }
+    };
+    vkUpdateDescriptorSets(vk_device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+}
+
+// Must run after this frame's fence wait and before recording: the draw buffer and descriptor set
+// being replaced may only change once the GPU is done with them, and updating a descriptor set
+// invalidates command buffers that already bound it.
+void Renderer::Impl::upload_draw_data(std::span<const Draw> draws) {
+    if (draws.empty()) {
+        return;
+    }
+
+    std::optional<vlk::Buffer>& draw_buffer = vk_draw_buffers_[frame_index_];
+    if (draws.size() * sizeof(GpuDrawData) > draw_buffer->get_size()) {
+        draw_buffer.emplace(create_draw_buffer(std::bit_ceil(static_cast<uint32_t>(draws.size()))));
+        write_descriptor_set(frame_index_);
+    }
+
+    std::vector<GpuDrawData> draw_data;
+    draw_data.reserve(draws.size());
+    for (const Draw& draw : draws) {
+        if (draw.mesh.index >= meshes_.size() || draw.material.index >= material_count_) {
+            throw std::out_of_range{ "Draw refers to a mesh or material that does not exist." };
+        }
+        draw_data.push_back({ .model = draw.transform, .material_index = draw.material.index });
+    }
+    draw_buffer->copy_memory_to_allocation(draw_data.data(), draw_data.size() * sizeof(GpuDrawData));
+}
+
+void Renderer::Impl::upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset) {
     vlk::Buffer staging_buffer{ vk_memory_allocator_,
                                 size,
                                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -481,7 +595,7 @@ void Renderer::Impl::upload_to_buffer(const vlk::Buffer& dst_buffer, const void*
 
     auto& staging_cmd_buffer = staging_cmd_buffers[0];
     staging_cmd_buffer.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-    staging_cmd_buffer.copy_buffer(staging_buffer, dst_buffer);
+    staging_cmd_buffer.copy_buffer(staging_buffer, dst_buffer, dst_offset);
     staging_cmd_buffer.end();
 
     vk_queue_.submit(staging_cmd_buffer);
@@ -534,18 +648,15 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
 
-    for (const Draw& draw : draws) {
-        const GpuMesh& mesh = meshes_.at(draw.mesh.index);
-
-        const DrawConstants constants{ .model = draw.transform };
-        vkCmdPushConstants(cmd_buffer, vk_pipeline_.get_layout(), draw_constants_range.stageFlags, 0, sizeof(DrawConstants), &constants);
+    for (auto [draw_index, draw] : std::views::enumerate(draws)) {
+        const GpuMesh& mesh = meshes_[draw.mesh.index];
 
         const VkBuffer vertex_buffer = mesh.vertex_buffer;
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd_buffer, 0, 1, &vertex_buffer, &offset);
         vkCmdBindIndexBuffer(cmd_buffer, mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
 
-        vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, 0);
+        vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, static_cast<uint32_t>(draw_index));
     }
 
     cmd_buffer.end_rendering();
@@ -578,6 +689,10 @@ void Renderer::resize(glm::uvec2 extent) {
 
 MeshHandle Renderer::create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices) {
     return impl_->create_mesh(vertices, indices);
+}
+
+MaterialHandle Renderer::create_material(const Material& material) {
+    return impl_->create_material(material);
 }
 
 void Renderer::render(const FrameDesc& frame) {

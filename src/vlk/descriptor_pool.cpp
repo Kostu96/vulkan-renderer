@@ -6,18 +6,14 @@
 
 namespace vlk {
 
-DescriptorPool::DescriptorPool(const Device& device, uint32_t count) :
+DescriptorPool::DescriptorPool(const Device& device, uint32_t max_sets, std::span<const VkDescriptorPoolSize> pool_sizes) :
     device_{ device }
 {
-    const VkDescriptorPoolSize pool_size = {
-        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = count
-    };
     const VkDescriptorPoolCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = count,
-        .poolSizeCount = 1,
-        .pPoolSizes = &pool_size
+        .maxSets = max_sets,
+        .poolSizeCount = static_cast<uint32_t>(pool_sizes.size()),
+        .pPoolSizes = pool_sizes.data()
     };
     VkResult result = vkCreateDescriptorPool(device, &create_info, nullptr, &handle_);
     if (result != VK_SUCCESS) {

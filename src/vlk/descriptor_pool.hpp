@@ -14,7 +14,7 @@ class Device;
 class DescriptorPool final :
     NonCopyable {
 public:
-    DescriptorPool(const Device& device, uint32_t count);
+    DescriptorPool(const Device& device, uint32_t max_sets, std::span<const VkDescriptorPoolSize> pool_sizes);
 
     ~DescriptorPool();
 

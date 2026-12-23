@@ -17,13 +17,6 @@
 
 namespace {
 
-constexpr glm::vec3 red{ 1.0f, 0.0f, 0.0f };
-constexpr glm::vec3 cyan{ 0.0f, 1.0f, 1.0f };
-constexpr glm::vec3 green{ 0.0f, 1.0f, 0.0f };
-constexpr glm::vec3 magenta{ 1.0f, 0.0f, 1.0f };
-constexpr glm::vec3 blue{ 0.0f, 0.0f, 1.0f };
-constexpr glm::vec3 yellow{ 1.0f, 1.0f, 0.0f };
-
 constexpr glm::vec3 pos_x{  1.0f,  0.0f,  0.0f };
 constexpr glm::vec3 neg_x{ -1.0f,  0.0f,  0.0f };
 constexpr glm::vec3 pos_y{  0.0f,  1.0f,  0.0f };
@@ -33,35 +26,35 @@ constexpr glm::vec3 neg_z{  0.0f,  0.0f, -1.0f };
 
 // Each face is wound counter-clockwise when seen from outside the cube.
 constexpr std::array<vkr::Vertex, 24> cube_vertices = {
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, pos_x, red },
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_x, red },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_x, red },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_x, red },
+    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, pos_x },
+    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_x },
+    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_x },
+    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_x },
 
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_x, cyan },
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_x, cyan },
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_x, cyan },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, neg_x, cyan },
+    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_x },
+    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_x },
+    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_x },
+    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, neg_x },
 
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_y, green },
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, pos_y, green },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_y, green },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_y, green },
+    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_y },
+    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, pos_y },
+    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_y },
+    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_y },
 
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_y, magenta },
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_y, magenta },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, neg_y, magenta },
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_y, magenta },
+    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_y },
+    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_y },
+    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, neg_y },
+    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_y },
 
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, pos_z, blue },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_z, blue },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_z, blue },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_z, blue },
+    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, pos_z },
+    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_z },
+    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_z },
+    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_z },
 
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_z, yellow },
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, neg_z, yellow },
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_z, yellow },
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_z, yellow }
+    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_z },
+    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, neg_z },
+    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_z },
+    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_z }
 };
 
 constexpr std::array<std::uint32_t, 36> cube_indices = [] {
@@ -78,6 +71,8 @@ struct App {
     samples::WindowPtr window;
     vkr::Renderer renderer;
     vkr::MeshHandle cube;
+    vkr::MaterialHandle orange_paint;
+    vkr::MaterialHandle grey_paint;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
     bool minimized = false;
 };
@@ -95,8 +90,10 @@ App* create_app() {
     };
     vkr::Renderer renderer{ desc };
     vkr::MeshHandle cube = renderer.create_mesh(cube_vertices, cube_indices);
+    vkr::MaterialHandle orange_paint = renderer.create_material({ .base_color = { 0.9f, 0.3f, 0.05f } });
+    vkr::MaterialHandle grey_paint = renderer.create_material({ .base_color = { 0.5f, 0.5f, 0.55f } });
 
-    return new App{ std::move(window), std::move(renderer), cube };
+    return new App{ std::move(window), std::move(renderer), cube, orange_paint, grey_paint };
 }
 
 void render_frame(App& app) {
@@ -109,8 +106,8 @@ void render_frame(App& app) {
 
     // The orbiting cube is drawn last, so only the depth test hides it while it is behind the spinning one.
     const std::array draws = {
-        vkr::Draw{ .mesh = app.cube, .transform = spinning },
-        vkr::Draw{ .mesh = app.cube, .transform = orbiting }
+        vkr::Draw{ .mesh = app.cube, .material = app.orange_paint, .transform = spinning },
+        vkr::Draw{ .mesh = app.cube, .material = app.grey_paint, .transform = orbiting }
     };
 
     const vkr::FrameDesc frame{

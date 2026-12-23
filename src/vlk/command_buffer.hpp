@@ -25,7 +25,7 @@ public:
 
     void bind_pipeline(const Pipeline& pipeline, VkPipelineBindPoint bind_point) const noexcept;
 
-    void copy_buffer(const Buffer& src_buffer, const Buffer& dst_buffer) const noexcept;
+    void copy_buffer(const Buffer& src_buffer, const Buffer& dst_buffer, VkDeviceSize dst_offset = 0) const noexcept;
 
     const VkCommandBuffer* ptr() const noexcept { return &handle_; }
 

@@ -10,8 +10,11 @@
 
 namespace vkr {
 
+// World space is right-handed with Z up, as in Blender.
+
 struct Vertex {
     glm::vec3 position;
+    glm::vec3 normal;
     glm::vec3 color;
 };
 
@@ -30,8 +33,16 @@ struct Camera {
     float near_plane = 0.1f;
 };
 
+struct DirectionalLight {
+    // The direction the light travels in, from the light towards the scene.
+    glm::vec3 direction{ 0.0f, 0.0f, -1.0f };
+    glm::vec3 color{ 1.0f };
+    float intensity = 1.0f;
+};
+
 struct FrameDesc {
     Camera camera;
+    DirectionalLight sun;
     std::span<const Draw> draws;
 };
 

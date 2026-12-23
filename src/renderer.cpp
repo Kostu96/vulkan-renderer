@@ -108,8 +108,11 @@ glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
     return projection;
 }
 
+// Matches the std140 layout of FrameUniforms in the shader: each float3 starts on a 16-byte boundary.
 struct FrameUniforms {
     glm::mat4 view_projection;
+    alignas(16) glm::vec3 sun_direction;
+    alignas(16) glm::vec3 sun_radiance;
 };
 
 struct DrawConstants {
@@ -120,7 +123,7 @@ const VkDescriptorSetLayoutBinding desc_set_layout_binding = {
     .binding = 0,
     .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
     .descriptorCount = 1,
-    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT
+    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT
 };
 
 const VkPushConstantRange draw_constants_range = {
@@ -289,7 +292,11 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame.draws);
 
     const glm::mat4 projection = make_projection(frame.camera, vk_swapchain_.get_extent());
-    const FrameUniforms uniforms{ .view_projection = projection * frame.camera.view };
+    const FrameUniforms uniforms{
+        .view_projection = projection * frame.camera.view,
+        .sun_direction = glm::normalize(frame.sun.direction),
+        .sun_radiance = frame.sun.color * frame.sun.intensity
+    };
     vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 
     vk_draw_fences_[frame_index_].reset();
@@ -431,7 +438,7 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
         .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
     };
 
-    std::array<VkVertexInputAttributeDescription, 2> vertex_attribute_descriptions = {
+    std::array<VkVertexInputAttributeDescription, 3> vertex_attribute_descriptions = {
         VkVertexInputAttributeDescription{
             .location = 0,
             .binding = 0,
@@ -440,6 +447,12 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
         },
         VkVertexInputAttributeDescription{
             .location = 1,
+            .binding = 0,
+            .format = VK_FORMAT_R32G32B32_SFLOAT,
+            .offset = offsetof(Vertex, normal)
+        },
+        VkVertexInputAttributeDescription{
+            .location = 2,
             .binding = 0,
             .format = VK_FORMAT_R32G32B32_SFLOAT,
             .offset = offsetof(Vertex, color)

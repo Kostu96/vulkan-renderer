@@ -67,8 +67,8 @@ ECS, Lua scripting, debug UI (ImGui), editor tooling, logging and profiling are 
 1. **M0: renderer refactor** (in vulkan-renderer). See `m0-renderer-refactor.md`. Done; see "Status" below.
 2. **Game repo bootstrap.** Presets, renderer submodule, SDL3 window rendering through the renderer.
 3. **M1: renderer features.** Target: F100 and TE20 on a ground plane. Work on branch `m1-shading`, one commit per step:
-   1. Vertex normals and a directional sun (Lambert + constant ambient). Committed (`fcd370a`), not pushed.
-   2. Materials (`create_material`, base color only) in a device-local storage buffer. Per-draw data (`model`, material index) in a per-frame host-visible storage buffer, selected in the shader by the instance index (`firstInstance` = draw index). No push constants. Written, awaiting review.
+   1. Vertex normals and a directional sun (Lambert + constant ambient). Committed (`fcd370a`), pushed.
+   2. Materials (`create_material`, base color only) in a device-local storage buffer. Per-draw data (`model`, material index) in a per-frame host-visible storage buffer, selected in the shader by the instance index (`firstInstance` = draw index). No push constants. Committed (`5f992f6`), pushed. Follow-up: `shaderDrawParameters` is still enabled on the device but no shader needs it.
    3. GGX specular (Cook-Torrance), adding `roughness` and `metallic` to `Material`.
    4. HDR target (RGBA16F), exposure and tonemapping into the sRGB swapchain. Exposure can follow the time of day instead of being measured from the image.
    5. Stylized procedural sky: zenith/horizon gradient, sun disk and glow, with sky, sun and ambient colors taken from art-directed palettes keyed by sun elevation (and blended per season). Ambient is a hemisphere light (sky color above, ground color below) from the same palette. Day/night and seasons come from the sun direction the game passes in. Stars, moon and clouds later.

@@ -1,5 +1,6 @@
 #pragma once
 #include "utils/non_copyable.hpp"
+#include "vlk/image_view.hpp"
 #include "vlk/semaphore.hpp"
 
 #include <volk/volk.h>
@@ -52,7 +53,7 @@ private:
     VkExtent2D extent_ = {};
     VkSwapchainKHR handle_ = VK_NULL_HANDLE;
     std::vector<VkImage> images_;
-    std::vector<VkImageView> image_views_;
+    std::vector<ImageView> image_views_;
     std::vector<Semaphore> render_finished_semaphores_;
 };
 

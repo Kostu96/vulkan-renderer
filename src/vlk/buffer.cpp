@@ -2,6 +2,7 @@
 #include "vlk/memory_allocator.hpp"
 
 #include <stdexcept>
+#include <utility>
 
 namespace vlk {
 

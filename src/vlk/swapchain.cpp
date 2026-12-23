@@ -121,31 +121,15 @@ void Swapchain::create(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D 
         throw std::runtime_error{ "Failed to get swapchain images." };
     }
 
-    VkImageViewCreateInfo image_view_create_info = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = format_.format,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }
-    };
     image_views_.reserve(images_.size());
     render_finished_semaphores_.reserve(images_.size());
     for (auto image : images_) {
-        image_view_create_info.image = image;
-        VkImageView view;
-        // TODO(Kostu96): ImageView RAII wrapper
-        result = vkCreateImageView(device_, &image_view_create_info, nullptr, &view);
-        if (result != VK_SUCCESS) {
-            throw std::runtime_error{ "Failed to create swapchain image view." };
-        }
-        image_views_.push_back(view);
+        image_views_.emplace_back(device_, image, format_.format, VK_IMAGE_ASPECT_COLOR_BIT);
         render_finished_semaphores_.emplace_back(device_);
     }
 }
 
 void Swapchain::destroy_image_resources() noexcept {
-    for (auto& image_view : image_views_) {
-        vkDestroyImageView(device_, image_view, nullptr);
-    }
     image_views_.clear();
     images_.clear();
     render_finished_semaphores_.clear();

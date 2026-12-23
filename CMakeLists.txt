@@ -78,10 +78,12 @@ find_program(SLANGC_EXECUTABLE
     NAMES
     slangc
     slangc.exe
+    REQUIRED
 )
 
 set(SHADER_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
-set(SHADER_OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+set(GENERATED_INCLUDE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set(SHADER_OUTPUT_DIR ${GENERATED_INCLUDE_DIR}/shaders)
 
 file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
 
@@ -89,30 +91,35 @@ file(GLOB SHADER_FILES
     ${SHADER_SOURCE_DIR}/*.slang
 )
 
-set(COMPILED_SHADERS "")
+set(EMBEDDED_SHADERS "")
 foreach(SHADER ${SHADER_FILES})
     get_filename_component(FILE_NAME ${SHADER} NAME_WE)
-    set(OUTPUT_FILE ${SHADER_OUTPUT_DIR}/${FILE_NAME}.spv)
+    set(SPIRV_FILE ${SHADER_OUTPUT_DIR}/${FILE_NAME}.spv)
+    set(HEADER_FILE ${SHADER_OUTPUT_DIR}/${FILE_NAME}.spv.hpp)
 
     add_custom_command(
-        OUTPUT ${OUTPUT_FILE}
+        OUTPUT ${HEADER_FILE}
+        BYPRODUCTS ${SPIRV_FILE}
         COMMAND ${SLANGC_EXECUTABLE}
             ${SHADER}
             -target spirv
             -profile spirv_1_4
             -emit-spirv-directly
             -fvk-use-entrypoint-name -entry vert_main -entry frag_main
-            -o ${OUTPUT_FILE}
-        DEPENDS ${SHADER}
-        COMMENT "Compiling shader ${FILE_NAME}"
+            -o ${SPIRV_FILE}
+        COMMAND ${CMAKE_COMMAND}
+            -DINPUT=${SPIRV_FILE}
+            -DOUTPUT=${HEADER_FILE}
+            -DSYMBOL=${FILE_NAME}_spv
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
+        DEPENDS ${SHADER} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
+        COMMENT "Compiling and embedding shader ${FILE_NAME}"
         VERBATIM
     )
 
-    list(APPEND COMPILED_SHADERS ${OUTPUT_FILE})
+    list(APPEND EMBEDDED_SHADERS ${HEADER_FILE})
 endforeach()
 
-add_custom_target(compile_shaders ALL
-    DEPENDS ${COMPILED_SHADERS}
-)
-
-add_dependencies(app compile_shaders)
+target_sources(app PRIVATE ${EMBEDDED_SHADERS})
+source_group(generated FILES ${EMBEDDED_SHADERS})
+target_include_directories(app PRIVATE ${GENERATED_INCLUDE_DIR})

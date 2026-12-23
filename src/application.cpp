@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "shaders/simple.spv.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -341,7 +342,7 @@ vlk::Swapchain Application::create_swapchain() {
 }
 
 vlk::Pipeline Application::create_pipeline() const {
-    vlk::ShaderModule shader_module{ vk_device_, "shaders/simple.spv" };
+    vlk::ShaderModule shader_module{ vk_device_, vkr::shaders::simple_spv };
 
     std::vector<VkPipelineShaderStageCreateInfo> stages(2);
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;

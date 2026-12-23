@@ -12,7 +12,8 @@ Pipeline::Pipeline(const Device& device,
                    VkFormat color_attachment_format,
                    const VkVertexInputBindingDescription& vertex_binding_desc,
                    std::span<const VkVertexInputAttributeDescription> vertex_attribute_descs,
-                   const DescriptorSetLayout& desc_set_layout) :
+                   const DescriptorSetLayout& desc_set_layout,
+                   std::span<const VkPushConstantRange> push_constant_ranges) :
     device_{ device }
 {
     const VkPipelineRenderingCreateInfo rendering_create_info = {
@@ -82,7 +83,9 @@ Pipeline::Pipeline(const Device& device,
     const VkPipelineLayoutCreateInfo layout_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1,
-        .pSetLayouts = desc_set_layout.ptr()
+        .pSetLayouts = desc_set_layout.ptr(),
+        .pushConstantRangeCount = static_cast<uint32_t>(push_constant_ranges.size()),
+        .pPushConstantRanges = push_constant_ranges.data()
     };
     VkResult result = vkCreatePipelineLayout(device, &layout_create_info, nullptr, &layout_);
     if (result != VK_SUCCESS) {

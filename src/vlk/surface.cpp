@@ -1,46 +1,28 @@
 #include "vlk/surface.hpp"
 #include "vlk/instance.hpp"
 
-#include <SDL3/SDL_vulkan.h>
-
 #include <algorithm>
 #include <limits>
-#include <stdexcept>
+#include <utility>
 
 namespace vlk {
 
-Surface::Surface(SDL_Window* window, const Instance& instance) :
-    window_{ window },
-    instance_{ instance }
-{
-    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &handle_)) {
-        throw std::runtime_error{ "Failed to create Vulkan surface." };
-    }
-}
-
 Surface::Surface(Surface&& other) noexcept :
-    window_{ other.window_ },
     instance_{ other.instance_ },
-    handle_{ other.handle_ }
-{
-    other.handle_ = VK_NULL_HANDLE;
-}
+    handle_{ std::exchange(other.handle_, VK_NULL_HANDLE) } {}
 
 Surface::~Surface() {
-    SDL_Vulkan_DestroySurface(instance_, handle_, nullptr);
+    vkDestroySurfaceKHR(instance_, handle_, nullptr);
 }
 
-VkExtent2D Surface::get_extent(const VkSurfaceCapabilitiesKHR& surface_caps) const {
+VkExtent2D Surface::get_extent(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D window_extent) const noexcept {
     if (surface_caps.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
         return surface_caps.currentExtent;
     }
 
-    int width, height;
-    SDL_GetWindowSizeInPixels(window_, &width, &height);
-
     return {
-        std::clamp<uint32_t>(width, surface_caps.minImageExtent.width, surface_caps.maxImageExtent.width),
-        std::clamp<uint32_t>(height, surface_caps.minImageExtent.height, surface_caps.maxImageExtent.height)
+        std::clamp(window_extent.width, surface_caps.minImageExtent.width, surface_caps.maxImageExtent.width),
+        std::clamp(window_extent.height, surface_caps.minImageExtent.height, surface_caps.maxImageExtent.height)
     };
 }
 

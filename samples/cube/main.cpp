@@ -24,38 +24,44 @@ constexpr glm::vec3 magenta{ 1.0f, 0.0f, 1.0f };
 constexpr glm::vec3 blue{ 0.0f, 0.0f, 1.0f };
 constexpr glm::vec3 yellow{ 1.0f, 1.0f, 0.0f };
 
+constexpr glm::vec3 pos_x{  1.0f,  0.0f,  0.0f };
+constexpr glm::vec3 neg_x{ -1.0f,  0.0f,  0.0f };
+constexpr glm::vec3 pos_y{  0.0f,  1.0f,  0.0f };
+constexpr glm::vec3 neg_y{  0.0f, -1.0f,  0.0f };
+constexpr glm::vec3 pos_z{  0.0f,  0.0f,  1.0f };
+constexpr glm::vec3 neg_z{  0.0f,  0.0f, -1.0f };
+
 // Each face is wound counter-clockwise when seen from outside the cube.
 constexpr std::array<vkr::Vertex, 24> cube_vertices = {
-    // +X
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, red },
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, red },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, red },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, red },
-    // -X
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, cyan },
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, cyan },
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, cyan },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, cyan },
-    // +Y
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, green },
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, green },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, green },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, green },
-    // -Y
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, magenta },
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, magenta },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, magenta },
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, magenta },
-    // +Z
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, blue },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, blue },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, blue },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, blue },
-    // -Z
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, yellow },
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, yellow },
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, yellow },
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, yellow }
+    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, pos_x, red },
+    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_x, red },
+    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_x, red },
+    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_x, red },
+
+    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_x, cyan },
+    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_x, cyan },
+    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_x, cyan },
+    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, neg_x, cyan },
+
+    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_y, green },
+    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, pos_y, green },
+    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_y, green },
+    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_y, green },
+
+    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_y, magenta },
+    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_y, magenta },
+    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, neg_y, magenta },
+    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_y, magenta },
+
+    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, pos_z, blue },
+    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_z, blue },
+    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_z, blue },
+    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_z, blue },
+
+    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_z, yellow },
+    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, neg_z, yellow },
+    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_z, yellow },
+    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_z, yellow }
 };
 
 constexpr std::array<std::uint32_t, 36> cube_indices = [] {
@@ -113,6 +119,7 @@ void render_frame(App& app) {
             .vertical_fov_radians = glm::radians(45.0f),
             .near_plane = 0.1f
         },
+        .sun = { .direction = { -0.5f, -0.3f, -1.0f } },
         .draws = draws
     };
 

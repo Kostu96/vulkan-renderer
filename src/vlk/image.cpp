@@ -1,8 +1,8 @@
 #include "vlk/image.hpp"
-#include "vlk/device.hpp"
 #include "vlk/memory_allocator.hpp"
 
 #include <stdexcept>
+#include <utility>
 
 namespace vlk {
 
@@ -12,8 +12,14 @@ Image::Image(const MemoryAllocator& allocator,
              VkExtent2D extent,
              VkImageUsageFlags usage,
              VkImageAspectFlags aspect) :
-    allocator_{ allocator },
-    device_{ device }
+    image_{ allocator, format, extent, usage },
+    view_{ device, image_.handle, format, aspect } {}
+
+Image::AllocatedImage::AllocatedImage(const MemoryAllocator& allocator,
+                                      VkFormat format,
+                                      VkExtent2D extent,
+                                      VkImageUsageFlags usage) :
+    allocator{ allocator }
 {
     const VkImageCreateInfo image_create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -33,28 +39,19 @@ Image::Image(const MemoryAllocator& allocator,
         .usage = VMA_MEMORY_USAGE_AUTO,
         .priority = 1.0f
     };
-    VkResult result = vmaCreateImage(allocator_, &image_create_info, &alloc_create_info, &handle_, &allocation_, nullptr);
+    VkResult result = vmaCreateImage(allocator, &image_create_info, &alloc_create_info, &handle, &allocation, nullptr);
     if (result != VK_SUCCESS) {
         throw std::runtime_error{ "Failed to create image." };
     }
-
-    const VkImageViewCreateInfo view_create_info = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image = handle_,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = format,
-        .subresourceRange = { aspect, 0, 1, 0, 1 }
-    };
-    result = vkCreateImageView(device_, &view_create_info, nullptr, &view_);
-    if (result != VK_SUCCESS) {
-        vmaDestroyImage(allocator_, handle_, allocation_);
-        throw std::runtime_error{ "Failed to create image view." };
-    }
 }
 
-Image::~Image() {
-    vkDestroyImageView(device_, view_, nullptr);
-    vmaDestroyImage(allocator_, handle_, allocation_);
+Image::AllocatedImage::AllocatedImage(AllocatedImage&& other) noexcept :
+    allocator{ other.allocator },
+    handle{ std::exchange(other.handle, VK_NULL_HANDLE) },
+    allocation{ std::exchange(other.allocation, nullptr) } {}
+
+Image::AllocatedImage::~AllocatedImage() {
+    vmaDestroyImage(allocator, handle, allocation);
 }
 
 }

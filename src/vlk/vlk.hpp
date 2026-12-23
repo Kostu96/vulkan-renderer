@@ -6,6 +6,7 @@
 #include "vlk/descriptor_set_layout.hpp"
 #include "vlk/device.hpp"
 #include "vlk/fence.hpp"
+#include "vlk/image.hpp"
 #include "vlk/instance.hpp"
 #include "vlk/memory_allocator.hpp"
 #include "vlk/physical_device.hpp"

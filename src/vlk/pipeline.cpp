@@ -10,6 +10,8 @@ namespace vlk {
 Pipeline::Pipeline(const Device& device,
                    std::span<const VkPipelineShaderStageCreateInfo> stages,
                    VkFormat color_attachment_format,
+                   VkFormat depth_attachment_format,
+                   VkCompareOp depth_compare_op,
                    const VkVertexInputBindingDescription& vertex_binding_desc,
                    std::span<const VkVertexInputAttributeDescription> vertex_attribute_descs,
                    const DescriptorSetLayout& desc_set_layout,
@@ -20,6 +22,7 @@ Pipeline::Pipeline(const Device& device,
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = 1,
         .pColorAttachmentFormats = &color_attachment_format,
+        .depthAttachmentFormat = depth_attachment_format
     };
 
     const VkPipelineVertexInputStateCreateInfo vertex_input_create_info = {
@@ -57,6 +60,15 @@ Pipeline::Pipeline(const Device& device,
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
         .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         .sampleShadingEnable = VK_FALSE
+    };
+
+    const VkPipelineDepthStencilStateCreateInfo depth_stencil_create_info = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthWriteEnable = VK_TRUE,
+        .depthCompareOp = depth_compare_op,
+        .depthBoundsTestEnable = VK_FALSE,
+        .stencilTestEnable = VK_FALSE
     };
 
     const VkPipelineColorBlendAttachmentState color_blend_attachment = {
@@ -102,6 +114,7 @@ Pipeline::Pipeline(const Device& device,
         .pViewportState = &viewport_create_info,
         .pRasterizationState = &rasterization_create_info,
         .pMultisampleState = &multisample_create_info,
+        .pDepthStencilState = &depth_stencil_create_info,
         .pColorBlendState = &color_blend_create_info,
         .pDynamicState = &dynamic_state_create_info,
         .layout = layout_

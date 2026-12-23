@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <print>
 #include <ranges>
 #include <span>
@@ -21,6 +22,8 @@ namespace {
 constexpr uint32_t NUM_FRAMES_IN_FLIGHT = 2;
 constexpr uint32_t SWAPCHAIN_IMAGE_COUNT = 3;
 constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_4;
+constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
+constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
 
 const std::vector<const char*> required_device_extensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME
@@ -72,7 +75,8 @@ void transition_image_layout(VkCommandBuffer cmd_buffer,
                              VkAccessFlags2 src_access,
                              VkAccessFlags2 dst_access,
                              VkPipelineStageFlags2 src_stage,
-                             VkPipelineStageFlags2 dst_stage) {
+                             VkPipelineStageFlags2 dst_stage,
+                             VkImageAspectFlags aspect) {
     VkImageMemoryBarrier2 barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     barrier.srcStageMask = src_stage;
@@ -82,7 +86,7 @@ void transition_image_layout(VkCommandBuffer cmd_buffer,
     barrier.oldLayout = old_layout;
     barrier.newLayout = new_layout;
     barrier.image = image;
-    barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    barrier.subresourceRange = { aspect, 0, 1, 0, 1 };
     VkDependencyInfo deps_info = {};
     deps_info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     deps_info.imageMemoryBarrierCount = 1;
@@ -150,6 +154,7 @@ private:
     vlk::Device create_device();
     VkSurfaceFormatKHR choose_swapchain_surface_format();
     bool recreate_swapchain();
+    void create_depth_image();
     vlk::Pipeline create_pipeline() const;
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
@@ -169,6 +174,7 @@ private:
     vlk::MemoryAllocator vk_memory_allocator_;
     VkSurfaceFormatKHR vk_surface_format_;
     vlk::Swapchain vk_swapchain_;
+    std::optional<vlk::Image> vk_depth_image_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::Pipeline vk_pipeline_;
     std::vector<GpuMesh> meshes_;
@@ -199,6 +205,8 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT },
     vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layout_, NUM_FRAMES_IN_FLIGHT) }
 {
+    create_depth_image();
+
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_present_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_fences_.reserve(NUM_FRAMES_IN_FLIGHT);
@@ -331,6 +339,9 @@ vlk::PhysicalDevice Renderer::Impl::choose_physical_device_and_queue_family() {
         }
         is_suitable = is_suitable && found;
 
+        const VkFormatProperties depth_format_props = physical_device.get_format_properties(DEPTH_FORMAT);
+        is_suitable = is_suitable && (depth_format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+
         if (is_suitable) {
             return physical_device;
         }
@@ -386,9 +397,19 @@ bool Renderer::Impl::recreate_swapchain() {
     if (!vk_swapchain_.recreate(window_extent_)) {
         return false;
     }
+    create_depth_image();
 
     swapchain_out_of_date_ = false;
     return true;
+}
+
+void Renderer::Impl::create_depth_image() {
+    vk_depth_image_.emplace(vk_memory_allocator_,
+                            vk_device_,
+                            DEPTH_FORMAT,
+                            vk_swapchain_.get_extent(),
+                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT);
 }
 
 vlk::Pipeline Renderer::Impl::create_pipeline() const {
@@ -428,6 +449,8 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
     return { vk_device_,
              stages,
              vk_surface_format_.format,
+             DEPTH_FORMAT,
+             VK_COMPARE_OP_GREATER,
              vertex_binding_description,
              vertex_attribute_descriptions,
              vk_desc_set_layout_,
@@ -470,9 +493,24 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                             {},
                             VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT);
 
-    cmd_buffer.begin_rendering({ 0.0f, 0.0f, 0.0f, 1.0f }, image_view, frame_extent);
+    // The single depth image is shared by all frames in flight, so this barrier also orders this
+    // frame's depth writes after the previous frame's.
+    transition_image_layout(cmd_buffer,
+                            *vk_depth_image_,
+                            VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT);
+
+    const VkClearValue clear_color = { .color = { 0.0f, 0.0f, 0.0f, 1.0f } };
+    const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
+    cmd_buffer.begin_rendering(clear_color, image_view, clear_depth, vk_depth_image_->get_view(), frame_extent);
 
     cmd_buffer.bind_pipeline(vk_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
 
@@ -506,7 +544,8 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
         {},
         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+        VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT);
 
     cmd_buffer.end();
 }

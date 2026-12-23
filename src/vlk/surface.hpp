@@ -1,9 +1,10 @@
 #pragma once
 #include "utils/non_copyable.hpp"
+#include "vkr/window_handle.hpp"
 
 #include <volk/volk.h>
 
-struct SDL_Window;
+#include <span>
 
 namespace vlk {
 
@@ -12,17 +13,19 @@ class Instance;
 class Surface final :
     NonCopyable {
 public:
-    Surface(SDL_Window* window, const Instance& instance);
+    Surface(const Instance& instance, const vkr::WindowHandle& window);
 
     Surface(Surface&& other) noexcept;
 
     ~Surface();
 
-    VkExtent2D get_extent(const VkSurfaceCapabilitiesKHR& surface_caps) const;
+    // Used when the surface leaves the extent up to the swapchain, e.g. on Wayland.
+    VkExtent2D get_extent(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D window_extent) const noexcept;
 
     operator VkSurfaceKHR() const noexcept { return handle_; }
+
+    static std::span<const char* const> get_required_instance_extensions() noexcept;
 private:
-    SDL_Window* window_ = nullptr;
     const Instance& instance_;
     VkSurfaceKHR handle_ = VK_NULL_HANDLE;
 };

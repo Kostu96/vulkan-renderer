@@ -18,7 +18,8 @@ public:
              VkFormat color_attachment_format,
              const VkVertexInputBindingDescription& vertex_binding_desc,
              std::span<const VkVertexInputAttributeDescription> vertex_attribute_descs,
-             const DescriptorSetLayout& desc_set_layout);
+             const DescriptorSetLayout& desc_set_layout,
+             std::span<const VkPushConstantRange> push_constant_ranges = {});
 
     ~Pipeline();
 

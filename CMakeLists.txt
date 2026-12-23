@@ -2,15 +2,24 @@ cmake_minimum_required(VERSION 3.28)
 
 project(vulkan-renderer LANGUAGES CXX)
 
-set_property(GLOBAL PROPERTY USE_FOLDERS ON)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+option(VKR_BUILD_SAMPLES "Build vulkan-renderer samples" ${PROJECT_IS_TOP_LEVEL})
+
+if(PROJECT_IS_TOP_LEVEL)
+    set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
 
 include(cmake/dependencies.cmake)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
-find_package (Vulkan REQUIRED)
+find_package(Vulkan REQUIRED)
 
-set(APP_SOURCES
+set(PUBLIC_HEADERS
+    include/vkr/renderer.hpp
+    include/vkr/window_handle.hpp
+)
+
+set(PRIVATE_SOURCES
     src/utils/non_copyable.hpp
     src/vlk/buffer.cpp
     src/vlk/buffer.hpp
@@ -48,31 +57,46 @@ set(APP_SOURCES
     src/vlk/vma.cpp
     src/vlk/vma.hpp
     src/vlk/volk.cpp
-    src/application.cpp
-    src/application.hpp
-    src/main.cpp
+    src/renderer.cpp
 )
 
-add_executable(app
+if(WIN32)
+    list(APPEND PRIVATE_SOURCES src/vlk/surface_win32.cpp)
+endif()
+
+add_library(vulkan-renderer STATIC
     CMakeLists.txt
-    ${APP_SOURCES}
+    ${PUBLIC_HEADERS}
+    ${PRIVATE_SOURCES}
+)
+add_library(vulkan-renderer::vulkan-renderer ALIAS vulkan-renderer)
+
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${PUBLIC_HEADERS} ${PRIVATE_SOURCES})
+
+target_compile_features(vulkan-renderer
+    PUBLIC cxx_std_20
+    PRIVATE cxx_std_23
 )
 
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/src PREFIX src FILES ${APP_SOURCES})
-
-target_compile_features(app PRIVATE cxx_std_23)
-
-target_include_directories(app PRIVATE
-    src
-    third_party/vma/include
-    third_party/volk/include
+target_include_directories(vulkan-renderer
+    PUBLIC
+        include
+    PRIVATE
+        src
+        third_party/vma/include
+        third_party/volk/include
 )
 
-target_link_libraries(app PRIVATE
-    glm::glm
-    SDL3::SDL3
-    Vulkan::Headers
+target_link_libraries(vulkan-renderer
+    PUBLIC
+        glm::glm
+    PRIVATE
+        Vulkan::Headers
 )
+
+if(WIN32)
+    target_compile_definitions(vulkan-renderer PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+endif()
 
 find_program(SLANGC_EXECUTABLE
     NAMES
@@ -120,6 +144,10 @@ foreach(SHADER ${SHADER_FILES})
     list(APPEND EMBEDDED_SHADERS ${HEADER_FILE})
 endforeach()
 
-target_sources(app PRIVATE ${EMBEDDED_SHADERS})
+target_sources(vulkan-renderer PRIVATE ${EMBEDDED_SHADERS})
 source_group(generated FILES ${EMBEDDED_SHADERS})
-target_include_directories(app PRIVATE ${GENERATED_INCLUDE_DIR})
+target_include_directories(vulkan-renderer PRIVATE ${GENERATED_INCLUDE_DIR})
+
+if(VKR_BUILD_SAMPLES)
+    add_subdirectory(samples)
+endif()

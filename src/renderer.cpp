@@ -1,61 +1,65 @@
-#include "application.hpp"
+#include "vkr/renderer.hpp"
 #include "shaders/simple.spv.hpp"
-
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
+#include "utils/non_copyable.hpp"
+#include "vlk/vlk.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <format>
-#include <print>
+#include <array>
+#include <cstring>
 #include <ranges>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
+namespace vkr {
+
 namespace {
 
 constexpr uint32_t NUM_FRAMES_IN_FLIGHT = 2;
+constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_4;
 
-std::vector<const char*> get_required_instance_extensions() {
-    uint32_t sdl_vk_extensions_count = 0;
-    auto sdl_vk_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_vk_extensions_count);
+const std::vector<const char*> required_device_extensions = {
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME
+};
 
-    std::vector<const char*> extensions{ sdl_vk_extensions_count };
-    for (uint32_t i = 0; i < sdl_vk_extensions_count; ++i) {
-        extensions[i] = sdl_vk_extensions[i];
+std::vector<const char*> get_required_instance_extensions(bool enable_validation) {
+    auto surface_extensions = vlk::Surface::get_required_instance_extensions();
+    std::vector<const char*> extensions{ surface_extensions.begin(), surface_extensions.end() };
+    if (enable_validation) {
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
-
-#ifndef NDEBUG
-    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-#endif
 
     return extensions;
 }
 
-std::vector<const char*> get_required_layers() {
+std::vector<const char*> get_required_layers(bool enable_validation) {
     std::vector<const char*> layers;
-#ifndef NDEBUG
-    layers.push_back("VK_LAYER_KHRONOS_validation");
-#endif
+    if (enable_validation) {
+        layers.push_back("VK_LAYER_KHRONOS_validation");
+    }
 
     return layers;
 }
 
-const VkApplicationInfo app_info = {
-    .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-    .pApplicationName = "Vulkan Renderer",
-    .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-    .pEngineName = "No Engine",
-    .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-    .apiVersion = VK_API_VERSION_1_4
-};
+vlk::Instance create_instance(const RendererDesc& desc) {
+    VkResult result = volkInitialize();
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error{ "Failed to load Vulkan library." };
+    }
 
-const std::vector<const char*> required_device_extensions = {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME
-};
+    const VkApplicationInfo app_info = {
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = desc.app_name.c_str(),
+        .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
+        .pEngineName = "vulkan-renderer",
+        .engineVersion = VK_MAKE_VERSION(1, 0, 0),
+        .apiVersion = VULKAN_API_VERSION
+    };
+
+    return { app_info,
+             get_required_instance_extensions(desc.enable_validation),
+             get_required_layers(desc.enable_validation) };
+}
 
 void transition_image_layout(VkCommandBuffer cmd_buffer,
                              VkImage image,
@@ -82,24 +86,12 @@ void transition_image_layout(VkCommandBuffer cmd_buffer,
     vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
 }
 
-struct Vertex {
-    glm::vec2 position;
-    glm::vec3 color;
+struct FrameUniforms {
+    glm::mat4 view_projection;
 };
 
-const std::array<Vertex, 4> vertices = {
-    Vertex{ { -0.5f, -0.5f }, { 1.0f, 0.0f, 0.0f } },
-    Vertex{ {  0.5f, -0.5f }, { 0.0f, 1.0f, 0.0f } },
-    Vertex{ {  0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } },
-    Vertex{ { -0.5f,  0.5f }, { 1.0f, 1.0f, 0.0f } }
-};
-
-const std::array<uint16_t, 6> indices = {
-    0, 1, 2, 2, 3, 0
-};
-
-struct Uniforms {
-    glm::mat4 mvp;
+struct DrawConstants {
+    glm::mat4 model;
 };
 
 const VkDescriptorSetLayoutBinding desc_set_layout_binding = {
@@ -109,38 +101,90 @@ const VkDescriptorSetLayoutBinding desc_set_layout_binding = {
     .stageFlags = VK_SHADER_STAGE_VERTEX_BIT
 };
 
+const VkPushConstantRange draw_constants_range = {
+    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+    .offset = 0,
+    .size = sizeof(DrawConstants)
+};
+
+struct GpuMesh {
+    vlk::Buffer vertex_buffer;
+    vlk::Buffer index_buffer;
+    uint32_t index_count;
+};
+
 }
 
-Application::Application() :
-    window_{ SDL_CreateWindow(app_info.pApplicationName,
-                              1440, 900,
-                              SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE),
-             SDL_DestroyWindow },
-    vk_instance_(app_info, get_required_instance_extensions(), get_required_layers()),
-    vk_surface_{ window_.get(), vk_instance_ },
+struct Renderer::Impl final :
+    NonCopyable {
+public:
+    explicit Impl(const RendererDesc& desc);
+
+    ~Impl();
+
+    void resize(glm::uvec2 extent) noexcept;
+
+    MeshHandle create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices);
+
+    void render(const FrameDesc& frame);
+private:
+    vlk::PhysicalDevice choose_physical_device_and_queue_family();
+    vlk::Device create_device();
+    VkSurfaceFormatKHR choose_swapchain_surface_format();
+    vlk::Swapchain create_swapchain();
+    vlk::Pipeline create_pipeline() const;
+    std::vector<vlk::DescriptorSetLayout> create_desc_set_layouts();
+    void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size);
+    void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
+                           VkImage image,
+                           VkImageView image_view,
+                           VkDescriptorSet desc_set,
+                           std::span<const Draw> draws);
+
+    VkExtent2D window_extent_;
+    vlk::Instance vk_instance_;
+    vlk::Surface vk_surface_;
+    uint32_t vk_queue_family_index_;
+    vlk::Device vk_device_;
+    vlk::Queue vk_queue_;
+    vlk::CommandPool vk_staging_cmd_pool_;
+    vlk::CommandPool vk_cmd_pool_;
+    vlk::MemoryAllocator vk_memory_allocator_;
+    VkSurfaceCapabilitiesKHR vk_surface_caps_;
+    VkSurfaceFormatKHR vk_surface_format_;
+    VkExtent2D vk_frame_extent_;
+    vlk::Swapchain vk_swapchain_;
+    std::vector<vlk::DescriptorSetLayout> vk_desc_set_layouts_;
+    vlk::Pipeline vk_pipeline_;
+    std::vector<GpuMesh> meshes_;
+    std::vector<vlk::Buffer> vk_uniform_buffers_;
+    std::vector<vlk::CommandBuffer> vk_cmd_buffers_;
+    std::vector<vlk::Fence> vk_draw_fences_;
+    std::vector<vlk::Semaphore> vk_present_semaphores_;
+    std::vector<vlk::Semaphore> vk_render_semaphores_;
+    vlk::DescriptorPool vk_descriptor_pool_;
+    std::vector<VkDescriptorSet> vk_desc_sets_;
+    uint32_t frame_index_ = 0;
+};
+
+Renderer::Impl::Impl(const RendererDesc& desc) :
+    window_extent_{ desc.extent.x, desc.extent.y },
+    vk_instance_{ create_instance(desc) },
+    vk_surface_{ vk_instance_, desc.window },
     vk_device_{ create_device() },
     vk_queue_{ vk_device_.get_queue(vk_queue_family_index_) },
     vk_staging_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, vk_queue_family_index_ },
     vk_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, vk_queue_family_index_ },
-    vk_memory_allocator_{ vk_instance_, vk_device_, app_info.apiVersion },
+    vk_memory_allocator_{ vk_instance_, vk_device_, VULKAN_API_VERSION },
     vk_surface_caps_{ vk_device_.get_physical_device().get_surface_capabilities(vk_surface_) },
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ create_swapchain() },
     vk_desc_set_layouts_{ create_desc_set_layouts() },
     vk_pipeline_{ create_pipeline() },
-    vk_vertex_buffer_{ vk_memory_allocator_, vertices.size() * sizeof(Vertex),
-                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0 },
-    vk_index_buffer_{ vk_memory_allocator_, indices.size() * sizeof(uint16_t),
-                      VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0 },
     vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
     vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT },
     vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layouts_) }
 {
-    // TODO(Kostu): this check happens too late, need to wrap SDL_Window for this
-    if (!window_) {
-        throw std::runtime_error(std::format("Window creation failed: {}", SDL_GetError()));
-    }
-
     vk_render_semaphores_.reserve(vk_swapchain_.get_image_count());
     for (uint32_t i = 0; i < vk_swapchain_.get_image_count(); ++i) {
         vk_render_semaphores_.emplace_back(vk_device_);
@@ -151,39 +195,12 @@ Application::Application() :
     vk_draw_fences_.reserve(NUM_FRAMES_IN_FLIGHT);
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
         vk_uniform_buffers_.emplace_back(vk_memory_allocator_,
-                                         static_cast<VkDeviceSize>(sizeof(Uniforms)),
+                                         static_cast<VkDeviceSize>(sizeof(FrameUniforms)),
                                          VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                          VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         vk_present_semaphores_.emplace_back(vk_device_);
         vk_draw_fences_.emplace_back(vk_device_, true);
     }
-
-    VkDeviceSize vertex_buffer_size = vk_vertex_buffer_.get_size();
-    vlk::Buffer vertex_staging_buffer{ vk_memory_allocator_,
-                                       vertex_buffer_size,
-                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                       VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT };
-    vertex_staging_buffer.copy_memory_to_allocation(vertices.data(), vertex_buffer_size);
-
-    VkDeviceSize index_buffer_size = vk_index_buffer_.get_size();
-    vlk::Buffer index_staging_buffer{ vk_memory_allocator_,
-                                      index_buffer_size,
-                                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT };
-    index_staging_buffer.copy_memory_to_allocation(indices.data(), index_buffer_size);
-
-    auto staging_cmd_buffers = vk_staging_cmd_pool_.allocate_command_buffers(1);
-
-    auto& staging_cmd_buffer = staging_cmd_buffers[0];
-    staging_cmd_buffer.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-    staging_cmd_buffer.copy_buffer(vertex_staging_buffer, vk_vertex_buffer_);
-    staging_cmd_buffer.copy_buffer(index_staging_buffer, vk_index_buffer_);
-    staging_cmd_buffer.end();
-
-    vk_queue_.submit(staging_cmd_buffer);
-    vk_queue_.wait_idle();
-
-    vk_staging_cmd_pool_.free_command_buffers(staging_cmd_buffers);
 
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
         const VkDescriptorBufferInfo desc_buffer_info = {
@@ -204,50 +221,57 @@ Application::Application() :
     }
 }
 
-Application::~Application() {
+Renderer::Impl::~Impl() {
     vk_device_.wait_idle();
 
-    //vk_descriptor_pool_.free_descriptor_sets(vk_desc_sets_); // Not needed?
     vk_cmd_pool_.free_command_buffers(vk_cmd_buffers_);
 }
 
-void Application::update() {
-    static uint32_t frame_index = 0;
+void Renderer::Impl::resize(glm::uvec2 extent) noexcept {
+    window_extent_ = { extent.x, extent.y };
+}
 
-    vk_draw_fences_[frame_index].wait();
+MeshHandle Renderer::Impl::create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices) {
+    if (vertices.empty() || indices.empty()) {
+        throw std::invalid_argument{ "Mesh needs at least one vertex and one index." };
+    }
 
-    auto next_image = vk_swapchain_.acquire_next_image(vk_present_semaphores_[frame_index]);
+    GpuMesh mesh{
+        .vertex_buffer = { vk_memory_allocator_, vertices.size_bytes(),
+                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0 },
+        .index_buffer = { vk_memory_allocator_, indices.size_bytes(),
+                          VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0 },
+        .index_count = static_cast<uint32_t>(indices.size())
+    };
+    upload_to_buffer(mesh.vertex_buffer, vertices.data(), vertices.size_bytes());
+    upload_to_buffer(mesh.index_buffer, indices.data(), indices.size_bytes());
+
+    meshes_.push_back(std::move(mesh));
+    return { static_cast<std::uint32_t>(meshes_.size() - 1) };
+}
+
+void Renderer::Impl::render(const FrameDesc& frame) {
+    vk_draw_fences_[frame_index_].wait();
+
+    auto next_image = vk_swapchain_.acquire_next_image(vk_present_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
         vk_swapchain_ = create_swapchain();
         return;
     }
 
-    const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index];
-    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index]);
+    const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index_];
+    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame.draws);
 
-    static auto startTime = std::chrono::high_resolution_clock::now();
+    const FrameUniforms uniforms{ .view_projection = frame.projection * frame.view };
+    std::memcpy(vk_uniform_buffers_[frame_index_].get_mapped_ptr(), &uniforms, sizeof(FrameUniforms));
 
-    auto currentTime = std::chrono::high_resolution_clock::now();
-    float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
-
-    glm::mat4 model = rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-    glm::mat4 view = lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-    glm::mat4 proj = glm::perspective(
-        glm::radians(45.0f),
-        static_cast<float>(vk_frame_extent_.width) / static_cast<float>(vk_frame_extent_.height), 0.1f, 10.0f);
-    proj[1][1] *= -1;
-    Uniforms ubo;
-    ubo.mvp = proj * view * model;
-    void* ubo_ptr = vk_uniform_buffers_[frame_index].get_mapped_ptr();
-    memcpy(ubo_ptr, &ubo, sizeof(Uniforms));
-    
-    vk_draw_fences_[frame_index].reset();
+    vk_draw_fences_[frame_index_].reset();
 
     vk_queue_.submit(current_cmd_buffer,
-                     &vk_present_semaphores_[frame_index],
+                     &vk_present_semaphores_[frame_index_],
                      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                      &vk_render_semaphores_[next_image.image_index],
-                     &vk_draw_fences_[frame_index]);
+                     &vk_draw_fences_[frame_index_]);
 
     if (vk_queue_.present(vk_swapchain_,
                           vk_render_semaphores_[next_image.image_index],
@@ -255,15 +279,14 @@ void Application::update() {
         vk_swapchain_ = create_swapchain();
     }
 
-    frame_index = (frame_index + 1) % NUM_FRAMES_IN_FLIGHT;
+    frame_index_ = (frame_index_ + 1) % NUM_FRAMES_IN_FLIGHT;
 }
 
-vlk::PhysicalDevice Application::choose_physical_device_and_queue_family() {
+vlk::PhysicalDevice Renderer::Impl::choose_physical_device_and_queue_family() {
     auto physical_devices = vk_instance_.get_physical_devices();
     for (auto& physical_device : physical_devices) {
         // TODO(Kostu): Device scoring
         auto physical_device_props = physical_device.get_properties();
-        auto physical_device_feats = physical_device.get_features();
         auto physical_device_extensions = physical_device.get_extension_properties();
         auto queue_family_props = physical_device.get_queue_family_properties();
 
@@ -273,8 +296,7 @@ vlk::PhysicalDevice Application::choose_physical_device_and_queue_family() {
         for (auto [idx, queue_family] : std::views::enumerate(queue_family_props)) {
             if ((queue_family.queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
                 (queue_family.queueFlags & VK_QUEUE_TRANSFER_BIT) &&
-                SDL_Vulkan_GetPresentationSupport(vk_instance_, physical_device, idx) &&
-                physical_device.get_surface_support(idx, vk_surface_))
+                physical_device.get_surface_support(static_cast<uint32_t>(idx), vk_surface_))
             {
                 has_graphics_capable_queue = true;
                 vk_queue_family_index_ = static_cast<uint32_t>(idx);
@@ -285,7 +307,7 @@ vlk::PhysicalDevice Application::choose_physical_device_and_queue_family() {
 
         bool found = true;
         for (auto& extension : required_device_extensions) {
-            auto it = std::ranges::find_if(physical_device_extensions, [extension](auto& ext) {return strcmp(ext.extensionName, extension) == 0; });
+            auto it = std::ranges::find_if(physical_device_extensions, [extension](auto& ext) { return std::strcmp(ext.extensionName, extension) == 0; });
             found = found && it != physical_device_extensions.end();
         }
         is_suitable = is_suitable && found;
@@ -298,7 +320,7 @@ vlk::PhysicalDevice Application::choose_physical_device_and_queue_family() {
     throw std::runtime_error("Failed to pick Vulkan physical device.");
 }
 
-vlk::Device Application::create_device() {
+vlk::Device Renderer::Impl::create_device() {
     auto physical_device = choose_physical_device_and_queue_family();
 
     float queue_priority = 1.0f;
@@ -318,10 +340,10 @@ vlk::Device Application::create_device() {
     vlk11_features.shaderDrawParameters = VK_TRUE;
     vlk11_features.pNext = &vlk13_features;
 
-    return { physical_device, std::span{ &queue_create_info, 1 }, std::span {required_device_extensions }, &vlk11_features };
+    return { physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk11_features };
 }
 
-VkSurfaceFormatKHR Application::choose_swapchain_surface_format() {
+VkSurfaceFormatKHR Renderer::Impl::choose_swapchain_surface_format() {
     auto formats = vk_device_.get_physical_device().get_surface_formats(vk_surface_);
     for (auto& format : formats) {
         if (format.format == VK_FORMAT_B8G8R8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -332,17 +354,17 @@ VkSurfaceFormatKHR Application::choose_swapchain_surface_format() {
     return formats[0];
 }
 
-vlk::Swapchain Application::create_swapchain() {
+vlk::Swapchain Renderer::Impl::create_swapchain() {
     vk_device_.wait_idle();
 
     constexpr uint32_t image_count = 3;
-    vk_frame_extent_ = vk_surface_.get_extent(vk_surface_caps_);
-    
+    vk_frame_extent_ = vk_surface_.get_extent(vk_surface_caps_, window_extent_);
+
     return { vk_device_, vk_surface_, vk_surface_caps_, vk_surface_format_, image_count, vk_frame_extent_ };
 }
 
-vlk::Pipeline Application::create_pipeline() const {
-    vlk::ShaderModule shader_module{ vk_device_, vkr::shaders::simple_spv };
+vlk::Pipeline Renderer::Impl::create_pipeline() const {
+    vlk::ShaderModule shader_module{ vk_device_, shaders::simple_spv };
 
     std::vector<VkPipelineShaderStageCreateInfo> stages(2);
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -380,10 +402,11 @@ vlk::Pipeline Application::create_pipeline() const {
              vk_surface_format_.format,
              vertex_binding_description,
              vertex_attribute_descriptions,
-             vk_desc_set_layouts_[0] };
+             vk_desc_set_layouts_[0],
+             std::span{ &draw_constants_range, 1 } };
 }
 
-std::vector<vlk::DescriptorSetLayout> Application::create_desc_set_layouts() {
+std::vector<vlk::DescriptorSetLayout> Renderer::Impl::create_desc_set_layouts() {
     std::vector<vlk::DescriptorSetLayout> layouts;
     layouts.reserve(NUM_FRAMES_IN_FLIGHT);
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
@@ -393,7 +416,31 @@ std::vector<vlk::DescriptorSetLayout> Application::create_desc_set_layouts() {
     return layouts;
 }
 
-void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImage image, VkImageView image_view, VkDescriptorSet desc_set) {
+void Renderer::Impl::upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size) {
+    vlk::Buffer staging_buffer{ vk_memory_allocator_,
+                                size,
+                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT };
+    staging_buffer.copy_memory_to_allocation(data, size);
+
+    auto staging_cmd_buffers = vk_staging_cmd_pool_.allocate_command_buffers(1);
+
+    auto& staging_cmd_buffer = staging_cmd_buffers[0];
+    staging_cmd_buffer.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+    staging_cmd_buffer.copy_buffer(staging_buffer, dst_buffer);
+    staging_cmd_buffer.end();
+
+    vk_queue_.submit(staging_cmd_buffer);
+    vk_queue_.wait_idle();
+
+    vk_staging_cmd_pool_.free_command_buffers(staging_cmd_buffers);
+}
+
+void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
+                                       VkImage image,
+                                       VkImageView image_view,
+                                       VkDescriptorSet desc_set,
+                                       std::span<const Draw> draws) {
     cmd_buffer.begin();
 
     transition_image_layout(cmd_buffer,
@@ -414,14 +461,21 @@ void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImag
     VkRect2D scissor = { { 0, 0 }, vk_frame_extent_ };
     vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
 
-    const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(cmd_buffer, 0, 1, vk_vertex_buffer_.ptr(), &offset);
-
-    vkCmdBindIndexBuffer(cmd_buffer, vk_index_buffer_, 0, VK_INDEX_TYPE_UINT16);
-
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
 
-    vkCmdDrawIndexed(cmd_buffer, indices.size(), 1, 0, 0, 0);
+    for (const Draw& draw : draws) {
+        const GpuMesh& mesh = meshes_.at(draw.mesh.index);
+
+        const DrawConstants constants{ .model = draw.transform };
+        vkCmdPushConstants(cmd_buffer, vk_pipeline_.get_layout(), draw_constants_range.stageFlags, 0, sizeof(DrawConstants), &constants);
+
+        const VkBuffer vertex_buffer = mesh.vertex_buffer;
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd_buffer, 0, 1, &vertex_buffer, &offset);
+        vkCmdBindIndexBuffer(cmd_buffer, mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
+
+        vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, 0);
+    }
 
     cmd_buffer.end_rendering();
 
@@ -435,4 +489,27 @@ void Application::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer, VkImag
         VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
 
     cmd_buffer.end();
+}
+
+Renderer::Renderer(const RendererDesc& desc) :
+    impl_{ std::make_unique<Impl>(desc) } {}
+
+Renderer::~Renderer() = default;
+
+Renderer::Renderer(Renderer&&) noexcept = default;
+
+Renderer& Renderer::operator=(Renderer&&) noexcept = default;
+
+void Renderer::resize(glm::uvec2 extent) {
+    impl_->resize(extent);
+}
+
+MeshHandle Renderer::create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices) {
+    return impl_->create_mesh(vertices, indices);
+}
+
+void Renderer::render(const FrameDesc& frame) {
+    impl_->render(frame);
+}
+
 }

@@ -8,16 +8,24 @@ struct VertexOutput {
     float3 color;
 };
 
-struct UniformBuffer {
-    float4x4 mvp;
+struct FrameUniforms {
+    float4x4 view_projection;
 };
 
-ConstantBuffer<UniformBuffer> ubo;
+struct DrawConstants {
+    float4x4 model;
+};
+
+ConstantBuffer<FrameUniforms> frame;
+
+[[vk::push_constant]]
+ConstantBuffer<DrawConstants> draw;
 
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input) {
     VertexOutput output;
-    output.position = mul(ubo.mvp, float4(input.position, 0.0, 1.0));
+    float4 world_position = mul(draw.model, float4(input.position, 0.0, 1.0));
+    output.position = mul(frame.view_projection, world_position);
     output.color = input.color;
     return output;
 }

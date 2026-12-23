@@ -15,15 +15,23 @@ namespace vkr {
 struct Vertex {
     glm::vec3 position;
     glm::vec3 normal;
-    glm::vec3 color;
 };
 
 struct MeshHandle {
     std::uint32_t index;
 };
 
+struct Material {
+    glm::vec3 base_color{ 1.0f };
+};
+
+struct MaterialHandle {
+    std::uint32_t index;
+};
+
 struct Draw {
     MeshHandle mesh;
+    MaterialHandle material;
     glm::mat4 transform{ 1.0f };
 };
 
@@ -66,6 +74,8 @@ public:
     void resize(glm::uvec2 extent);
 
     MeshHandle create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices);
+
+    MaterialHandle create_material(const Material& material);
 
     void render(const FrameDesc& frame);
 private:

@@ -69,8 +69,8 @@ void CommandBuffer::bind_pipeline(const Pipeline& pipeline, VkPipelineBindPoint 
     vkCmdBindPipeline(handle_, bind_point, pipeline);
 }
 
-void CommandBuffer::copy_buffer(const Buffer& src_buffer, const Buffer& dst_buffer) const noexcept {
-    VkBufferCopy region{ 0, 0, dst_buffer.get_size()};
+void CommandBuffer::copy_buffer(const Buffer& src_buffer, const Buffer& dst_buffer, VkDeviceSize dst_offset) const noexcept {
+    const VkBufferCopy region{ 0, dst_offset, src_buffer.get_size() };
     vkCmdCopyBuffer(handle_, src_buffer, dst_buffer, 1, &region);
 }
 

@@ -32,6 +32,7 @@ struct App {
     vkr::Renderer renderer;
     vkr::MeshHandle quad;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
+    bool minimized = false;
 };
 
 App* create_app() {
@@ -101,14 +102,27 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         app->renderer.resize({ static_cast<unsigned>(event->window.data1), static_cast<unsigned>(event->window.data2) });
         break;
+    case SDL_EVENT_WINDOW_MINIMIZED:
+        app->minimized = true;
+        break;
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+        app->minimized = false;
+        break;
     }
 
     return SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDL_AppIterate(void* appstate) {
+    App* app = static_cast<App*>(appstate);
+    if (app->minimized) {
+        SDL_WaitEvent(nullptr);
+        return SDL_APP_CONTINUE;
+    }
+
     try {
-        render_frame(*static_cast<App*>(appstate));
+        render_frame(*app);
     }
     catch (const std::exception& e) {
         std::println(std::cerr, "{}", e.what());

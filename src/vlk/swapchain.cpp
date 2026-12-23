@@ -132,7 +132,11 @@ void Swapchain::create(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D 
     for (auto image : images_) {
         image_view_create_info.image = image;
         VkImageView view;
-        vkCreateImageView(device_, &image_view_create_info, nullptr, &view);
+        // TODO(Kostu96): ImageView RAII wrapper
+        result = vkCreateImageView(device_, &image_view_create_info, nullptr, &view);
+        if (result != VK_SUCCESS) {
+            throw std::runtime_error{ "Failed to create swapchain image view." };
+        }
         image_views_.push_back(view);
         render_finished_semaphores_.emplace_back(device_);
     }

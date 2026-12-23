@@ -1,5 +1,6 @@
 #pragma once
 #include "utils/non_copyable.hpp"
+#include "vlk/semaphore.hpp"
 
 #include <volk/volk.h>
 
@@ -8,46 +9,51 @@
 namespace vlk {
 
 class Device;
-class Semaphore;
+class Surface;
 
-// TODO(Kostu): add swapchain recreate into Swapchain?
 class Swapchain final :
     NonCopyable {
 public:
     Swapchain(const Device& device,
-              VkSurfaceKHR surface,
-              VkSurfaceCapabilitiesKHR surface_caps,
+              const Surface& surface,
               VkSurfaceFormatKHR format,
               uint32_t image_count,
-              VkExtent2D extent,
-              VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
-    
-    Swapchain(Swapchain&& other) noexcept;
+              VkExtent2D window_extent);
 
     ~Swapchain();
 
+    // Returns false and leaves the swapchain untouched when the window has zero area (e.g. minimised).
+    // The caller must make sure the GPU no longer uses the current swapchain images.
+    bool recreate(VkExtent2D window_extent);
+
     const VkSwapchainKHR* ptr() const noexcept { return &handle_; }
 
-    uint32_t get_image_count() const noexcept { return static_cast<uint32_t>(images_.size()); }
+    VkExtent2D get_extent() const noexcept { return extent_; }
 
     struct NextImage {
         VkImage image;
         VkImageView image_view;
+        const Semaphore* render_finished_semaphore;
         uint32_t image_index;
         bool should_recreate_swapchain;
     };
     NextImage acquire_next_image(const Semaphore& semaphore) const;
 
     operator VkSwapchainKHR() const noexcept { return handle_; }
-
-    Swapchain& operator=(Swapchain&& other) noexcept;
 private:
-    void destroy() noexcept;
+    void create(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D extent, VkSwapchainKHR old_swapchain);
+    void destroy_image_resources() noexcept;
 
-    std::reference_wrapper<const Device> device_;
+    const Device& device_;
+    const Surface& surface_;
+    VkSurfaceFormatKHR format_;
+    VkPresentModeKHR present_mode_;
+    uint32_t requested_image_count_;
+    VkExtent2D extent_ = {};
     VkSwapchainKHR handle_ = VK_NULL_HANDLE;
     std::vector<VkImage> images_;
     std::vector<VkImageView> image_views_;
+    std::vector<Semaphore> render_finished_semaphores_;
 };
 
 }

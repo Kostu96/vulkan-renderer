@@ -36,3 +36,4 @@ function(add_sample name)
 endfunction()
 
 add_sample(quad quad/main.cpp)
+add_sample(cube cube/main.cpp)

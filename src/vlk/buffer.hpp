@@ -31,9 +31,9 @@ public:
 private:
     const vlk::MemoryAllocator& allocator_;
     VkBuffer buffer_ = VK_NULL_HANDLE;
-    VmaAllocation allocation_;
+    VmaAllocation allocation_ = nullptr;
     VkDeviceSize size_ = 0;
-    void* mapped_ptr_;
+    void* mapped_ptr_ = nullptr;
 };
 
 }

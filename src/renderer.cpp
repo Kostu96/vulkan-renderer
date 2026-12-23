@@ -136,7 +136,6 @@ private:
     VkSurfaceFormatKHR choose_swapchain_surface_format();
     bool recreate_swapchain();
     vlk::Pipeline create_pipeline() const;
-    std::vector<vlk::DescriptorSetLayout> create_desc_set_layouts();
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                            VkImage image,
@@ -155,7 +154,7 @@ private:
     vlk::MemoryAllocator vk_memory_allocator_;
     VkSurfaceFormatKHR vk_surface_format_;
     vlk::Swapchain vk_swapchain_;
-    std::vector<vlk::DescriptorSetLayout> vk_desc_set_layouts_;
+    vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::Pipeline vk_pipeline_;
     std::vector<GpuMesh> meshes_;
     std::vector<vlk::Buffer> vk_uniform_buffers_;
@@ -179,11 +178,11 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_memory_allocator_{ vk_instance_, vk_device_, VULKAN_API_VERSION },
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
-    vk_desc_set_layouts_{ create_desc_set_layouts() },
+    vk_desc_set_layout_{ vk_device_, std::span{ &desc_set_layout_binding, 1 } },
     vk_pipeline_{ create_pipeline() },
     vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
     vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT },
-    vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layouts_) }
+    vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layout_, NUM_FRAMES_IN_FLIGHT) }
 {
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_present_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
@@ -267,7 +266,7 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame.draws);
 
     const FrameUniforms uniforms{ .view_projection = frame.projection * frame.view };
-    std::memcpy(vk_uniform_buffers_[frame_index_].get_mapped_ptr(), &uniforms, sizeof(FrameUniforms));
+    vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 
     vk_draw_fences_[frame_index_].reset();
 
@@ -415,18 +414,8 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
              vk_surface_format_.format,
              vertex_binding_description,
              vertex_attribute_descriptions,
-             vk_desc_set_layouts_[0],
+             vk_desc_set_layout_,
              std::span{ &draw_constants_range, 1 } };
-}
-
-std::vector<vlk::DescriptorSetLayout> Renderer::Impl::create_desc_set_layouts() {
-    std::vector<vlk::DescriptorSetLayout> layouts;
-    layouts.reserve(NUM_FRAMES_IN_FLIGHT);
-    for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
-        layouts.emplace_back(vk_device_, std::span{ &desc_set_layout_binding, 1 });
-    }
-
-    return layouts;
 }
 
 void Renderer::Impl::upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size) {

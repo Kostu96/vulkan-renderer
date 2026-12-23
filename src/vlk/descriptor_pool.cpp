@@ -29,13 +29,10 @@ DescriptorPool::~DescriptorPool() {
     vkDestroyDescriptorPool(device_, handle_, nullptr);
 }
 
-std::vector<VkDescriptorSet> DescriptorPool::allocate_descriptor_sets(std::span<const DescriptorSetLayout> layouts) const {
-    std::vector<VkDescriptorSetLayout> vk_layouts;
-    vk_layouts.reserve(layouts.size());
-    for (VkDescriptorSetLayout layout : layouts) {
-        vk_layouts.push_back(layout);
-    }
-    
+std::vector<VkDescriptorSet> DescriptorPool::allocate_descriptor_sets(const DescriptorSetLayout& layout, uint32_t count) const {
+    // Vulkan takes one layout per allocated set; all sets here share the same layout.
+    const std::vector<VkDescriptorSetLayout> vk_layouts(count, layout);
+
     const VkDescriptorSetAllocateInfo alloc_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .descriptorPool = handle_,

@@ -18,7 +18,7 @@ public:
 
     ~DescriptorPool();
 
-    std::vector<VkDescriptorSet> allocate_descriptor_sets(std::span<const DescriptorSetLayout> layouts) const;
+    std::vector<VkDescriptorSet> allocate_descriptor_sets(const DescriptorSetLayout& layout, uint32_t count) const;
 
     void free_descriptor_sets(std::span<const VkDescriptorSet> desc_sets) const;
 

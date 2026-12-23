@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  VULKAN_SDK_VERSION: 1.4.341.1
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: ${{ env.VULKAN_SDK_VERSION }}
+          install_runtime: false
+
+      - name: Configure
+        run: cmake --preset default
+
+      - name: Build Debug
+        run: cmake --build --preset debug
+
+      - name: Build Release
+        run: cmake --build --preset release

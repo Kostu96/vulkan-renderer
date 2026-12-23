@@ -7,26 +7,20 @@
     },
     "configurePresets": [
         {
-            "name": "vs2026",
-            "displayName": "Visual Studio 18 2026",
-            "generator": "Visual Studio 18 2026",
-            "binaryDir": "${sourceDir}/build",
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Windows"
-            }
+            "name": "default",
+            "displayName": "Default generator",
+            "binaryDir": "${sourceDir}/build"
         }
     ],
     "buildPresets": [
         {
             "name": "debug",
-            "configurePreset": "vs2026",
+            "configurePreset": "default",
             "configuration": "Debug"
         },
         {
             "name": "release",
-            "configurePreset": "vs2026",
+            "configurePreset": "default",
             "configuration": "Release"
         }
     ]

@@ -102,6 +102,9 @@ find_program(SLANGC_EXECUTABLE
     NAMES
     slangc
     slangc.exe
+    HINTS
+    "$ENV{VULKAN_SDK}/Bin"
+    "$ENV{VULKAN_SDK}/bin"
     REQUIRED
 )
 

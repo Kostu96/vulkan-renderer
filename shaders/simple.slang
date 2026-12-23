@@ -1,5 +1,5 @@
 struct VertexInput {
-    float2 position;
+    float3 position;
     float3 color;
 };
 
@@ -24,7 +24,7 @@ ConstantBuffer<DrawConstants> draw;
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input) {
     VertexOutput output;
-    float4 world_position = mul(draw.model, float4(input.position, 0.0, 1.0));
+    float4 world_position = mul(draw.model, float4(input.position, 1.0));
     output.position = mul(frame.view_projection, world_position);
     output.color = input.color;
     return output;

@@ -54,21 +54,20 @@ App* create_app() {
 
 void render_frame(App& app) {
     const float time = std::chrono::duration<float>(std::chrono::steady_clock::now() - app.start_time).count();
-    const glm::uvec2 extent = samples::get_window_extent(app.window.get());
 
     const vkr::Draw draw{
         .mesh = app.quad,
         .transform = glm::rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f))
     };
 
-    vkr::FrameDesc frame{
-        .view = glm::lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
-        .projection = glm::perspective(glm::radians(45.0f),
-                                       static_cast<float>(extent.x) / static_cast<float>(extent.y),
-                                       0.1f, 10.0f),
+    const vkr::FrameDesc frame{
+        .camera = {
+            .view = glm::lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
+            .vertical_fov_radians = glm::radians(45.0f),
+            .near_plane = 0.1f
+        },
         .draws = std::span{ &draw, 1 }
     };
-    frame.projection[1][1] *= -1;
 
     app.renderer.render(frame);
 }

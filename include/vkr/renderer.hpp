@@ -24,9 +24,14 @@ struct Draw {
     glm::mat4 transform{ 1.0f };
 };
 
-struct FrameDesc {
+struct Camera {
     glm::mat4 view{ 1.0f };
-    glm::mat4 projection{ 1.0f };
+    float vertical_fov_radians = glm::radians(60.0f);
+    float near_plane = 0.1f;
+};
+
+struct FrameDesc {
+    Camera camera;
     std::span<const Draw> draws;
 };
 

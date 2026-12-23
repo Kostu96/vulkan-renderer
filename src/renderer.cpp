@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <print>
@@ -87,6 +88,20 @@ void transition_image_layout(VkCommandBuffer cmd_buffer,
     deps_info.imageMemoryBarrierCount = 1;
     deps_info.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
+}
+
+// Right-handed view space looking down -Z, Vulkan clip space (Y down), reverse-Z with an infinite
+// far plane: depth is 1 at the near plane and approaches 0 at infinity.
+glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
+    const float focal_length = 1.0f / std::tan(camera.vertical_fov_radians * 0.5f);
+    const float aspect_ratio = static_cast<float>(extent.width) / static_cast<float>(extent.height);
+
+    glm::mat4 projection{ 0.0f };
+    projection[0][0] = focal_length / aspect_ratio;
+    projection[1][1] = -focal_length;
+    projection[2][3] = -1.0f;
+    projection[3][2] = camera.near_plane;
+    return projection;
 }
 
 struct FrameUniforms {
@@ -265,7 +280,8 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index_];
     record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame.draws);
 
-    const FrameUniforms uniforms{ .view_projection = frame.projection * frame.view };
+    const glm::mat4 projection = make_projection(frame.camera, vk_swapchain_.get_extent());
+    const FrameUniforms uniforms{ .view_projection = projection * frame.camera.view };
     vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 
     vk_draw_fences_[frame_index_].reset();

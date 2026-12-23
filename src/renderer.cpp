@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iostream>
+#include <print>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -346,13 +348,20 @@ vlk::Device Renderer::Impl::create_device() {
 }
 
 VkSurfaceFormatKHR Renderer::Impl::choose_swapchain_surface_format() {
+    // Shaders write linear color; an *_SRGB swapchain format makes the hardware encode it for the display.
+    constexpr std::array preferred_formats = { VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB };
+
     auto formats = vk_device_.get_physical_device().get_surface_formats(vk_surface_);
-    for (auto& format : formats) {
-        if (format.format == VK_FORMAT_B8G8R8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            return format;
+    for (VkFormat preferred : preferred_formats) {
+        auto it = std::ranges::find_if(formats, [preferred](const VkSurfaceFormatKHR& format) {
+            return format.format == preferred && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        });
+        if (it != formats.end()) {
+            return *it;
         }
     }
 
+    std::println(std::cerr, "Warning: no sRGB swapchain format available, colors will not be gamma-correct.");
     return formats[0];
 }
 

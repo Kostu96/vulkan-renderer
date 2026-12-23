@@ -3,6 +3,9 @@
 
 #include <volk/volk.h>
 
+#include <cstdint>
+#include <span>
+
 namespace vlk {
 
 class Device;
@@ -10,7 +13,7 @@ class Device;
 class ShaderModule final :
     NonCopyable {
 public:
-    ShaderModule(const Device& device, const char* filename);
+    ShaderModule(const Device& device, std::span<const std::uint32_t> spirv);
 
     ~ShaderModule();
 

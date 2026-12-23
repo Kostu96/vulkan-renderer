@@ -13,7 +13,8 @@ Swapchain::Swapchain(const Device& device,
                      VkSurfaceCapabilitiesKHR surface_caps,
                      VkSurfaceFormatKHR format,
                      uint32_t image_count,
-                     VkExtent2D extent) :
+                     VkExtent2D extent,
+                     VkSwapchainKHR old_swapchain) :
     device_{ device }
 {
     uint32_t actual_image_count = std::max(image_count, surface_caps.minImageCount);
@@ -43,7 +44,8 @@ Swapchain::Swapchain(const Device& device,
         .preTransform = surface_caps.currentTransform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
         .presentMode = present_mode,
-        .clipped = VK_TRUE
+        .clipped = VK_TRUE,
+        .oldSwapchain = old_swapchain
     };
     VkResult result = vkCreateSwapchainKHR(device, &swapchain_create_info, nullptr, &handle_);
     if (result != VK_SUCCESS) {

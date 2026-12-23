@@ -19,7 +19,8 @@ public:
               VkSurfaceCapabilitiesKHR surface_caps,
               VkSurfaceFormatKHR format,
               uint32_t image_count,
-              VkExtent2D extent);
+              VkExtent2D extent,
+              VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
     
     Swapchain(Swapchain&& other) noexcept;
 

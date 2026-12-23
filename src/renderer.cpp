@@ -16,6 +16,7 @@ namespace vkr {
 namespace {
 
 constexpr uint32_t NUM_FRAMES_IN_FLIGHT = 2;
+constexpr uint32_t SWAPCHAIN_IMAGE_COUNT = 3;
 constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_4;
 
 const std::vector<const char*> required_device_extensions = {
@@ -131,7 +132,9 @@ private:
     vlk::PhysicalDevice choose_physical_device_and_queue_family();
     vlk::Device create_device();
     VkSurfaceFormatKHR choose_swapchain_surface_format();
-    vlk::Swapchain create_swapchain();
+    vlk::Swapchain create_initial_swapchain();
+    bool recreate_swapchain();
+    void create_render_semaphores();
     vlk::Pipeline create_pipeline() const;
     std::vector<vlk::DescriptorSetLayout> create_desc_set_layouts();
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size);
@@ -150,7 +153,6 @@ private:
     vlk::CommandPool vk_staging_cmd_pool_;
     vlk::CommandPool vk_cmd_pool_;
     vlk::MemoryAllocator vk_memory_allocator_;
-    VkSurfaceCapabilitiesKHR vk_surface_caps_;
     VkSurfaceFormatKHR vk_surface_format_;
     VkExtent2D vk_frame_extent_;
     vlk::Swapchain vk_swapchain_;
@@ -165,6 +167,7 @@ private:
     vlk::DescriptorPool vk_descriptor_pool_;
     std::vector<VkDescriptorSet> vk_desc_sets_;
     uint32_t frame_index_ = 0;
+    bool swapchain_out_of_date_ = false;
 };
 
 Renderer::Impl::Impl(const RendererDesc& desc) :
@@ -176,19 +179,15 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_staging_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, vk_queue_family_index_ },
     vk_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, vk_queue_family_index_ },
     vk_memory_allocator_{ vk_instance_, vk_device_, VULKAN_API_VERSION },
-    vk_surface_caps_{ vk_device_.get_physical_device().get_surface_capabilities(vk_surface_) },
     vk_surface_format_{ choose_swapchain_surface_format() },
-    vk_swapchain_{ create_swapchain() },
+    vk_swapchain_{ create_initial_swapchain() },
     vk_desc_set_layouts_{ create_desc_set_layouts() },
     vk_pipeline_{ create_pipeline() },
     vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
     vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT },
     vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layouts_) }
 {
-    vk_render_semaphores_.reserve(vk_swapchain_.get_image_count());
-    for (uint32_t i = 0; i < vk_swapchain_.get_image_count(); ++i) {
-        vk_render_semaphores_.emplace_back(vk_device_);
-    }
+    create_render_semaphores();
 
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_present_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
@@ -228,7 +227,12 @@ Renderer::Impl::~Impl() {
 }
 
 void Renderer::Impl::resize(glm::uvec2 extent) noexcept {
+    if (extent.x == window_extent_.width && extent.y == window_extent_.height) {
+        return;
+    }
+
     window_extent_ = { extent.x, extent.y };
+    swapchain_out_of_date_ = true;
 }
 
 MeshHandle Renderer::Impl::create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices) {
@@ -251,11 +255,15 @@ MeshHandle Renderer::Impl::create_mesh(std::span<const Vertex> vertices, std::sp
 }
 
 void Renderer::Impl::render(const FrameDesc& frame) {
+    if (swapchain_out_of_date_ && !recreate_swapchain()) {
+        return;
+    }
+
     vk_draw_fences_[frame_index_].wait();
 
     auto next_image = vk_swapchain_.acquire_next_image(vk_present_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
-        vk_swapchain_ = create_swapchain();
+        swapchain_out_of_date_ = true;
         return;
     }
 
@@ -276,7 +284,7 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     if (vk_queue_.present(vk_swapchain_,
                           vk_render_semaphores_[next_image.image_index],
                           next_image.image_index)) {
-        vk_swapchain_ = create_swapchain();
+        swapchain_out_of_date_ = true;
     }
 
     frame_index_ = (frame_index_ + 1) % NUM_FRAMES_IN_FLIGHT;
@@ -354,13 +362,40 @@ VkSurfaceFormatKHR Renderer::Impl::choose_swapchain_surface_format() {
     return formats[0];
 }
 
-vlk::Swapchain Renderer::Impl::create_swapchain() {
+vlk::Swapchain Renderer::Impl::create_initial_swapchain() {
+    const auto surface_caps = vk_device_.get_physical_device().get_surface_capabilities(vk_surface_);
+    vk_frame_extent_ = vk_surface_.get_extent(surface_caps, window_extent_);
+    if (vk_frame_extent_.width == 0 || vk_frame_extent_.height == 0) {
+        throw std::runtime_error{ "Cannot create a swapchain for a window with zero area." };
+    }
+
+    return { vk_device_, vk_surface_, surface_caps, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, vk_frame_extent_ };
+}
+
+bool Renderer::Impl::recreate_swapchain() {
+    const auto surface_caps = vk_device_.get_physical_device().get_surface_capabilities(vk_surface_);
+    const VkExtent2D extent = vk_surface_.get_extent(surface_caps, window_extent_);
+    if (extent.width == 0 || extent.height == 0) {
+        return false;
+    }
+
     vk_device_.wait_idle();
 
-    constexpr uint32_t image_count = 3;
-    vk_frame_extent_ = vk_surface_.get_extent(vk_surface_caps_, window_extent_);
+    vk_swapchain_ = vlk::Swapchain{ vk_device_, vk_surface_, surface_caps, vk_surface_format_,
+                                    SWAPCHAIN_IMAGE_COUNT, extent, vk_swapchain_ };
+    vk_frame_extent_ = extent;
+    create_render_semaphores();
 
-    return { vk_device_, vk_surface_, vk_surface_caps_, vk_surface_format_, image_count, vk_frame_extent_ };
+    swapchain_out_of_date_ = false;
+    return true;
+}
+
+void Renderer::Impl::create_render_semaphores() {
+    vk_render_semaphores_.clear();
+    vk_render_semaphores_.reserve(vk_swapchain_.get_image_count());
+    for (uint32_t i = 0; i < vk_swapchain_.get_image_count(); ++i) {
+        vk_render_semaphores_.emplace_back(vk_device_);
+    }
 }
 
 vlk::Pipeline Renderer::Impl::create_pipeline() const {

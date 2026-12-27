@@ -99,7 +99,8 @@ target_link_libraries(vulkan-renderer
 )
 
 if(WIN32)
-    target_compile_definitions(vulkan-renderer PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+    # vulkan.h includes windows.h for this platform: keep it small and free of min and max macros.
+    target_compile_definitions(vulkan-renderer PRIVATE VK_USE_PLATFORM_WIN32_KHR WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
 
 find_program(SLANGC_EXECUTABLE

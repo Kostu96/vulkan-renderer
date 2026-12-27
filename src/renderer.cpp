@@ -1,5 +1,5 @@
 #include "vkr/renderer.hpp"
-#include "shaders/simple.spv.hpp"
+#include "shaders/opaque.spv.hpp"
 #include "shaders/tonemap.spv.hpp"
 #include "utils/non_copyable.hpp"
 #include "vlk/vlk.hpp"
@@ -305,7 +305,7 @@ private:
     VkSurfaceFormatKHR choose_swapchain_surface_format();
     bool recreate_swapchain();
     void create_render_targets();
-    vlk::Pipeline create_pipeline() const;
+    vlk::Pipeline create_opaque_pipeline() const;
     vlk::Pipeline create_tonemap_pipeline() const;
     vlk::Buffer create_draw_buffer(uint32_t capacity) const;
     void write_descriptor_set(uint32_t frame_index) const;
@@ -333,7 +333,7 @@ private:
     std::optional<vlk::Image> vk_depth_image_;
     std::optional<vlk::Image> vk_hdr_image_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
-    vlk::Pipeline vk_pipeline_;
+    vlk::Pipeline vk_opaque_pipeline_;
     vlk::DescriptorSetLayout vk_tonemap_desc_set_layout_;
     vlk::Pipeline vk_tonemap_pipeline_;
     std::vector<GpuMesh> meshes_;
@@ -363,7 +363,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
-    vk_pipeline_{ create_pipeline() },
+    vk_opaque_pipeline_{ create_opaque_pipeline() },
     vk_tonemap_desc_set_layout_{ vk_device_, tonemap_desc_set_layout_bindings },
     vk_tonemap_pipeline_{ create_tonemap_pipeline() },
     vk_material_buffer_{ vk_memory_allocator_,
@@ -635,8 +635,8 @@ void Renderer::Impl::create_render_targets() {
                           VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
-vlk::Pipeline Renderer::Impl::create_pipeline() const {
-    const vlk::ShaderModule shader_module{ vk_device_, shaders::simple_spv };
+vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
+    const vlk::ShaderModule shader_module{ vk_device_, shaders::opaque_spv };
     const auto stages = make_shader_stages(shader_module);
 
     const VkVertexInputBindingDescription vertex_binding_description = {
@@ -844,8 +844,8 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
     cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), clear_color, vk_depth_image_->get_view(), clear_depth);
 
-    cmd_buffer.bind_pipeline(vk_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
-    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
+    cmd_buffer.bind_pipeline(vk_opaque_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
+    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_opaque_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
 
     for (auto [draw_index, draw] : std::views::enumerate(frame.draws)) {
         const GpuMesh& mesh = meshes_[draw.mesh.index];

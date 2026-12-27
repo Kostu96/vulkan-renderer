@@ -85,6 +85,9 @@ Swapchain::NextImage Swapchain::acquire_next_image(const Semaphore& semaphore) c
 }
 
 void Swapchain::create(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D extent, VkSwapchainKHR old_swapchain) {
+    // Transfer source support lets the renderer copy presented images back to the host.
+    image_usage_ = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (surface_caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+
     uint32_t actual_image_count = std::max(requested_image_count_, surface_caps.minImageCount);
     actual_image_count = (surface_caps.maxImageCount > 0 && actual_image_count > surface_caps.maxImageCount) ? surface_caps.maxImageCount : actual_image_count;
 
@@ -96,7 +99,7 @@ void Swapchain::create(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D 
         .imageColorSpace = format_.colorSpace,
         .imageExtent = extent,
         .imageArrayLayers = 1,
-        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .imageUsage = image_usage_,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .preTransform = surface_caps.currentTransform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,

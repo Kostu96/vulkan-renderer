@@ -21,6 +21,8 @@ public:
 
     void copy_memory_to_allocation(const void* memory, VkDeviceSize size, VkDeviceSize offset = 0) const;
 
+    void copy_allocation_to_memory(void* memory, VkDeviceSize size, VkDeviceSize offset = 0) const;
+
     VkDeviceSize get_size() const noexcept { return size_; }
 
     void* get_mapped_ptr() const noexcept { return mapped_ptr_; }

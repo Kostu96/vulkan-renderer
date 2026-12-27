@@ -51,4 +51,13 @@ void Buffer::copy_memory_to_allocation(const void* memory,
     }
 }
 
+void Buffer::copy_allocation_to_memory(void* memory,
+                                       VkDeviceSize size,
+                                       VkDeviceSize offset) const {
+    VkResult result = vmaCopyAllocationToMemory(allocator_, allocation_, offset, memory, size);
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error{ "Failed to copy allocation to memory." };
+    }
+}
+
 }

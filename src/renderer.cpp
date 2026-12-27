@@ -114,8 +114,9 @@ glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
 // Matches the std140 layout of FrameUniforms in the shader: each float3 starts on a 16-byte boundary.
 struct FrameUniforms {
     glm::mat4 view_projection;
+    alignas(16) glm::vec3 camera_position;
     alignas(16) glm::vec3 sun_direction;
-    alignas(16) glm::vec3 sun_radiance;
+    alignas(16) glm::vec3 sun_irradiance;
 };
 
 // GpuDrawData and GpuMaterial match the std430 layouts of DrawData and Material in the shader: a
@@ -128,8 +129,10 @@ static_assert(sizeof(GpuDrawData) == 80);
 
 struct alignas(16) GpuMaterial {
     glm::vec3 base_color;
+    float roughness;
+    float metallic;
 };
-static_assert(sizeof(GpuMaterial) == 16);
+static_assert(sizeof(GpuMaterial) == 32);
 
 constexpr uint32_t FRAME_UNIFORMS_BINDING = 0;
 constexpr uint32_t DRAW_DATA_BINDING = 1;
@@ -309,7 +312,11 @@ MaterialHandle Renderer::Impl::create_material(const Material& material) {
         throw std::length_error{ "Material limit reached." };
     }
 
-    const GpuMaterial gpu_material{ .base_color = material.base_color };
+    const GpuMaterial gpu_material{
+        .base_color = material.base_color,
+        .roughness = material.roughness,
+        .metallic = material.metallic
+    };
     upload_to_buffer(vk_material_buffer_, &gpu_material, sizeof(GpuMaterial), material_count_ * sizeof(GpuMaterial));
 
     return { material_count_++ };
@@ -336,8 +343,9 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     const glm::mat4 projection = make_projection(frame.camera, vk_swapchain_.get_extent());
     const FrameUniforms uniforms{
         .view_projection = projection * frame.camera.view,
+        .camera_position = glm::vec3{ glm::inverse(frame.camera.view)[3] },
         .sun_direction = glm::normalize(frame.sun.direction),
-        .sun_radiance = frame.sun.color * frame.sun.intensity
+        .sun_irradiance = frame.sun.color * frame.sun.intensity
     };
     vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 

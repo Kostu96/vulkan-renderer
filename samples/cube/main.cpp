@@ -72,7 +72,7 @@ struct App {
     vkr::Renderer renderer;
     vkr::MeshHandle cube;
     vkr::MaterialHandle orange_paint;
-    vkr::MaterialHandle grey_paint;
+    vkr::MaterialHandle steel;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
     bool minimized = false;
 };
@@ -90,10 +90,10 @@ App* create_app() {
     };
     vkr::Renderer renderer{ desc };
     vkr::MeshHandle cube = renderer.create_mesh(cube_vertices, cube_indices);
-    vkr::MaterialHandle orange_paint = renderer.create_material({ .base_color = { 0.9f, 0.3f, 0.05f } });
-    vkr::MaterialHandle grey_paint = renderer.create_material({ .base_color = { 0.5f, 0.5f, 0.55f } });
+    vkr::MaterialHandle orange_paint = renderer.create_material({ .base_color = { 0.9f, 0.3f, 0.05f }, .roughness = 0.3f });
+    vkr::MaterialHandle steel = renderer.create_material({ .base_color = { 0.56f, 0.57f, 0.58f }, .roughness = 0.35f, .metallic = 1.0f });
 
-    return new App{ std::move(window), std::move(renderer), cube, orange_paint, grey_paint };
+    return new App{ std::move(window), std::move(renderer), cube, orange_paint, steel };
 }
 
 void render_frame(App& app) {
@@ -107,7 +107,7 @@ void render_frame(App& app) {
     // The orbiting cube is drawn last, so only the depth test hides it while it is behind the spinning one.
     const std::array draws = {
         vkr::Draw{ .mesh = app.cube, .material = app.orange_paint, .transform = spinning },
-        vkr::Draw{ .mesh = app.cube, .material = app.grey_paint, .transform = orbiting }
+        vkr::Draw{ .mesh = app.cube, .material = app.steel, .transform = orbiting }
     };
 
     const vkr::FrameDesc frame{
@@ -116,7 +116,7 @@ void render_frame(App& app) {
             .vertical_fov_radians = glm::radians(45.0f),
             .near_plane = 0.1f
         },
-        .sun = { .direction = { -0.5f, -0.3f, -1.0f } },
+        .sun = { .direction = { -0.5f, -0.3f, -1.0f }, .intensity = 3.0f },
         .draws = draws
     };
 

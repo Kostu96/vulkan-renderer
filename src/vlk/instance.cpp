@@ -80,7 +80,10 @@ Instance::Instance(const VkApplicationInfo& app_info,
 }
 
 Instance::~Instance() {
-    vkDestroyDebugUtilsMessengerEXT(handle_, dbg_messenger_, nullptr);
+    // Without VK_EXT_debug_utils enabled, the loader may leave this function pointer null.
+    if (dbg_messenger_ != VK_NULL_HANDLE) {
+        vkDestroyDebugUtilsMessengerEXT(handle_, dbg_messenger_, nullptr);
+    }
     vkDestroyInstance(handle_, nullptr);
 }
 

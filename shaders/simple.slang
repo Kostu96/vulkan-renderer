@@ -5,14 +5,16 @@ struct VertexInput {
 
 struct VertexOutput {
     float4 position : SV_Position;
+    float3 world_position;
     float3 normal;
     nointerpolation uint material_index;
 };
 
 struct FrameUniforms {
     float4x4 view_projection;
+    float3 camera_position;
     float3 sun_direction;
-    float3 sun_radiance;
+    float3 sun_irradiance;
 };
 
 struct DrawData {
@@ -22,9 +24,16 @@ struct DrawData {
 
 struct Material {
     float3 base_color;
+    float roughness;
+    float metallic;
 };
 
+static const float PI = 3.14159265359;
 static const float3 AMBIENT_RADIANCE = float3(0.05, 0.05, 0.05);
+// Reflectance at normal incidence of common dielectrics (index of refraction around 1.5).
+static const float DIELECTRIC_F0 = 0.04;
+// Keeps alpha^2 representable and the sun's highlight wider than a pixel.
+static const float MIN_ROUGHNESS = 0.045;
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<FrameUniforms> frame;
@@ -45,6 +54,37 @@ float3 transform_normal(float4x4 model, float3 normal) {
     return cross(y_axis, z_axis) * normal.x + cross(z_axis, x_axis) * normal.y + cross(x_axis, y_axis) * normal.z;
 }
 
+// GGX (Trowbridge-Reitz) normal distribution function.
+float distribution_ggx(float n_dot_h, float alpha) {
+    const float alpha2 = alpha * alpha;
+    const float f = (n_dot_h * alpha2 - n_dot_h) * n_dot_h + 1.0;
+    return alpha2 / (PI * f * f);
+}
+
+// Height-correlated Smith masking-shadowing for GGX divided by the Cook-Torrance denominator
+// 4 * n_dot_l * n_dot_v (Heitz 2014, as formulated in Filament).
+float visibility_smith_ggx_correlated(float n_dot_v, float n_dot_l, float alpha) {
+    const float alpha2 = alpha * alpha;
+    const float ggx_v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - alpha2) + alpha2);
+    const float ggx_l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - alpha2) + alpha2);
+    return 0.5 / (ggx_v + ggx_l);
+}
+
+float3 fresnel_schlick(float v_dot_h, float3 f0) {
+    return f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+}
+
+// Fraction of uniform incoming light that the GGX specular lobe reflects towards the viewer: an
+// analytic fit of the split-sum environment BRDF (Karis 2014, "Physically Based Shading on Mobile").
+float3 ambient_specular_reflectance(float3 f0, float roughness, float n_dot_v) {
+    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+    const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+    const float4 r = roughness * c0 + c1;
+    const float a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
+    const float2 scale_bias = float2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * scale_bias.x + scale_bias.y;
+}
+
 // The renderer passes each draw's index as firstInstance, so the instance index selects its DrawData.
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID) {
@@ -53,6 +93,7 @@ VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID)
     VertexOutput output;
     float4 world_position = mul(draw.model, float4(input.position, 1.0));
     output.position = mul(frame.view_projection, world_position);
+    output.world_position = world_position.xyz;
     output.normal = transform_normal(draw.model, input.normal);
     output.material_index = draw.material_index;
     return output;
@@ -61,8 +102,29 @@ VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID)
 [shader("fragment")]
 float4 frag_main(VertexOutput input) : SV_Target {
     const Material material = materials[input.material_index];
-    const float3 normal = normalize(input.normal);
-    const float n_dot_l = max(dot(normal, -frame.sun_direction), 0.0);
-    const float3 radiance = frame.sun_radiance * n_dot_l + AMBIENT_RADIANCE;
-    return float4(material.base_color * radiance, 1.0);
+    const float roughness = max(material.roughness, MIN_ROUGHNESS);
+    const float alpha = roughness * roughness;
+    const float3 diffuse_color = material.base_color * (1.0 - material.metallic);
+    const float3 f0 = lerp(float3(DIELECTRIC_F0), material.base_color, material.metallic);
+
+    const float3 n = normalize(input.normal);
+    const float3 v = normalize(frame.camera_position - input.world_position);
+    const float3 l = -frame.sun_direction;
+    const float3 h = normalize(v + l);
+
+    // Interpolated normals can face slightly away from the camera near silhouettes.
+    const float n_dot_v = max(dot(n, v), 1e-4);
+    const float n_dot_l = saturate(dot(n, l));
+    const float n_dot_h = saturate(dot(n, h));
+    const float v_dot_h = saturate(dot(v, h));
+
+    const float3 diffuse_brdf = diffuse_color / PI;
+    const float3 specular_brdf = distribution_ggx(n_dot_h, alpha)
+                               * visibility_smith_ggx_correlated(n_dot_v, n_dot_l, alpha)
+                               * fresnel_schlick(v_dot_h, f0);
+    const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l;
+
+    const float3 ambient = (diffuse_color + ambient_specular_reflectance(f0, roughness, n_dot_v)) * AMBIENT_RADIANCE;
+
+    return float4(sun + ambient, 1.0);
 }

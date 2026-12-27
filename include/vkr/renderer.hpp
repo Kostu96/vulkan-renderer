@@ -21,8 +21,11 @@ struct MeshHandle {
     std::uint32_t index;
 };
 
+// Metallic-roughness parameters with the same meaning as in glTF.
 struct Material {
     glm::vec3 base_color{ 1.0f };
+    float roughness = 0.5f;
+    float metallic = 0.0f;
 };
 
 struct MaterialHandle {
@@ -45,6 +48,7 @@ struct DirectionalLight {
     // The direction the light travels in, from the light towards the scene.
     glm::vec3 direction{ 0.0f, 0.0f, -1.0f };
     glm::vec3 color{ 1.0f };
+    // Irradiance on a surface facing the light. A white diffuse surface facing it reflects intensity / pi.
     float intensity = 1.0f;
 };
 

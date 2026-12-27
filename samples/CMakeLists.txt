@@ -13,14 +13,28 @@ if(NOT TARGET SDL3::SDL3)
     FetchContent_MakeAvailable(SDL3)
 endif()
 
+FetchContent_Declare(
+    stb
+    URL "https://github.com/nothings/stb/archive/21866938dc8288aec83f31bb02e655a0d3847cd7.tar.gz"
+    URL_HASH SHA256=53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c
+)
+FetchContent_MakeAvailable(stb)
+
 add_library(samples-common STATIC
+    common/image_file.cpp
+    common/image_file.hpp
     common/sample.hpp
     common/sample_main.cpp
     common/sdl_window.cpp
     common/sdl_window.hpp
 )
 target_compile_features(samples-common PUBLIC cxx_std_23)
-target_include_directories(samples-common PUBLIC common)
+target_include_directories(samples-common
+    PUBLIC
+        common
+    PRIVATE
+        ${stb_SOURCE_DIR}
+)
 target_link_libraries(samples-common PUBLIC
     vulkan-renderer::vulkan-renderer
     SDL3::SDL3

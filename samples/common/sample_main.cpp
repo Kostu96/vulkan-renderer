@@ -1,3 +1,4 @@
+#include "image_file.hpp"
 #include "sample.hpp"
 #include "sdl_window.hpp"
 
@@ -5,8 +6,11 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -17,10 +21,24 @@
 
 namespace {
 
+// Capturing runs advance time by a fixed step per frame, so a given frame always shows the same scene.
+constexpr float CAPTURE_TIME_STEP_SECONDS = 1.0f / 60.0f;
+
+// Drivers round shading slightly differently and may rasterize silhouette pixels differently, so a
+// comparison accepts small channel differences and a small share of differing pixels.
+constexpr int CHANNEL_TOLERANCE = 16;
+constexpr double MAX_DIFFERING_PIXEL_FRACTION = 0.01;
+
+constexpr std::size_t RGBA_CHANNELS = 4;
+
 struct Options {
     int window_width = 1440;
     int window_height = 900;
     std::optional<int> frame_limit;
+    std::optional<std::filesystem::path> screenshot_path;
+    std::optional<std::filesystem::path> reference_path;
+
+    bool captures() const noexcept { return screenshot_path || reference_path; }
 };
 
 int parse_positive_int(std::string_view option, std::string_view text) {
@@ -38,35 +56,84 @@ Options parse_options(int argc, char* argv[]) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
-        const auto next_value = [&] {
+        const auto next_value = [&]() -> std::string_view {
             if (i + 1 == argc) {
                 throw std::invalid_argument{ std::format("{} needs a value.", option) };
             }
-            return parse_positive_int(option, argv[++i]);
+            return argv[++i];
         };
 
         if (option == "--width") {
-            options.window_width = next_value();
+            options.window_width = parse_positive_int(option, next_value());
         }
         else if (option == "--height") {
-            options.window_height = next_value();
+            options.window_height = parse_positive_int(option, next_value());
         }
         else if (option == "--frames") {
-            options.frame_limit = next_value();
+            options.frame_limit = parse_positive_int(option, next_value());
+        }
+        else if (option == "--screenshot") {
+            options.screenshot_path = next_value();
+        }
+        else if (option == "--compare") {
+            options.reference_path = next_value();
         }
         else {
             throw std::invalid_argument{ std::format("Unknown argument '{}'.", option) };
         }
     }
 
+    if (options.captures() && !options.frame_limit) {
+        throw std::invalid_argument{ "--screenshot and --compare capture the last frame, so they need --frames." };
+    }
+
     return options;
+}
+
+bool matches_reference(const vkr::CapturedImage& image, const std::filesystem::path& reference_path) {
+    const vkr::CapturedImage reference = samples::read_png(reference_path);
+    if (reference.extent != image.extent) {
+        std::println(std::cerr, "The image is {}x{}, but the reference '{}' is {}x{}.",
+                     image.extent.x, image.extent.y, reference_path.string(), reference.extent.x, reference.extent.y);
+        return false;
+    }
+
+    std::size_t differing_pixels = 0;
+    int largest_difference = 0;
+    for (std::size_t pixel = 0; pixel < image.pixels.size(); pixel += RGBA_CHANNELS) {
+        int pixel_difference = 0;
+        for (std::size_t channel = pixel; channel < pixel + RGBA_CHANNELS; ++channel) {
+            pixel_difference = std::max(pixel_difference, std::abs(image.pixels[channel] - reference.pixels[channel]));
+        }
+        largest_difference = std::max(largest_difference, pixel_difference);
+        if (pixel_difference > CHANNEL_TOLERANCE) {
+            ++differing_pixels;
+        }
+    }
+
+    const std::size_t pixel_count = image.pixels.size() / RGBA_CHANNELS;
+    const double differing_fraction = static_cast<double>(differing_pixels) / static_cast<double>(pixel_count);
+    const bool matches = differing_fraction <= MAX_DIFFERING_PIXEL_FRACTION;
+    std::println(matches ? std::cout : std::cerr,
+                 "{} '{}': {} of {} pixels ({:.2f}%) differ by more than {}, the largest channel difference is {}.",
+                 matches ? "Matches" : "Does not match", reference_path.string(), differing_pixels, pixel_count,
+                 differing_fraction * 100.0, CHANNEL_TOLERANCE, largest_difference);
+    return matches;
+}
+
+bool save_and_check_capture(const Options& options, const vkr::CapturedImage& image) {
+    if (options.screenshot_path) {
+        samples::write_png(*options.screenshot_path, image);
+    }
+
+    return !options.reference_path || matches_reference(image, *options.reference_path);
 }
 
 struct App {
     samples::WindowPtr window;
     vkr::Renderer renderer;
     std::unique_ptr<samples::Sample> sample;
-    std::optional<int> frame_limit;
+    Options options;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
     int frames_rendered = 0;
     bool minimized = false;
@@ -86,12 +153,15 @@ App* create_app(const Options& options) {
     vkr::Renderer renderer{ desc };
     auto sample = samples::create_sample(renderer);
 
-    return new App{ std::move(window), std::move(renderer), std::move(sample), options.frame_limit };
+    return new App{ std::move(window), std::move(renderer), std::move(sample), options };
 }
 
-void render_frame(App& app) {
-    const float time = std::chrono::duration<float>(std::chrono::steady_clock::now() - app.start_time).count();
-    app.sample->render(app.renderer, time);
+float frame_time_seconds(const App& app) {
+    if (app.options.captures()) {
+        return static_cast<float>(app.frames_rendered) * CAPTURE_TIME_STEP_SECONDS;
+    }
+
+    return std::chrono::duration<float>(std::chrono::steady_clock::now() - app.start_time).count();
 }
 
 }
@@ -102,7 +172,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         options = parse_options(argc, argv);
     }
     catch (const std::invalid_argument& e) {
-        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--frames <n>]", e.what(), argv[0]);
+        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--frames <n> [--screenshot <png>] [--compare <png>]]",
+                     e.what(), argv[0]);
         return SDL_APP_FAILURE;
     }
 
@@ -151,8 +222,17 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         return SDL_APP_CONTINUE;
     }
 
+    const bool is_last_frame = app->options.frame_limit && app->frames_rendered + 1 >= *app->options.frame_limit;
     try {
-        render_frame(*app);
+        const vkr::FrameDesc frame = app->sample->build_frame(frame_time_seconds(*app));
+        if (is_last_frame && app->options.captures()) {
+            const auto image = app->renderer.render_and_capture(frame);
+            if (!image) {
+                return SDL_APP_CONTINUE;
+            }
+            return save_and_check_capture(app->options, *image) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+        }
+        app->renderer.render(frame);
     }
     catch (const std::exception& e) {
         std::println(std::cerr, "{}", e.what());
@@ -160,11 +240,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     }
 
     ++app->frames_rendered;
-    if (app->frame_limit && app->frames_rendered >= *app->frame_limit) {
-        return SDL_APP_SUCCESS;
-    }
-
-    return SDL_APP_CONTINUE;
+    return is_last_frame ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
 void SDL_AppQuit(void* appstate, SDL_AppResult result) {

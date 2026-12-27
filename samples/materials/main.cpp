@@ -75,8 +75,8 @@ public:
         }
     }
 
-    void render(vkr::Renderer& renderer, float) override {
-        const vkr::FrameDesc frame{
+    vkr::FrameDesc build_frame(float) override {
+        return {
             .camera = {
                 .view = glm::lookAt(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
                 .vertical_fov_radians = glm::radians(30.0f),
@@ -85,8 +85,6 @@ public:
             .sun = { .direction = { 0.5f, 0.6f, -0.6f }, .intensity = 3.0f },
             .draws = draws_
         };
-
-        renderer.render(frame);
     }
 private:
     vkr::MeshHandle sphere_;

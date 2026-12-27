@@ -1,5 +1,6 @@
 #include "vkr/renderer.hpp"
 #include "shaders/simple.spv.hpp"
+#include "shaders/tonemap.spv.hpp"
 #include "utils/non_copyable.hpp"
 #include "vlk/vlk.hpp"
 
@@ -24,6 +25,7 @@ constexpr uint32_t NUM_FRAMES_IN_FLIGHT = 2;
 constexpr uint32_t SWAPCHAIN_IMAGE_COUNT = 3;
 constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_4;
 constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
+constexpr VkFormat HDR_COLOR_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
 constexpr uint32_t MAX_MATERIALS = 4096;
 constexpr uint32_t INITIAL_DRAW_CAPACITY = 1024;
@@ -160,10 +162,52 @@ const std::array desc_set_layout_bindings = {
     }
 };
 
+constexpr uint32_t HDR_IMAGE_BINDING = 0;
+
+const std::array tonemap_desc_set_layout_bindings = {
+    VkDescriptorSetLayoutBinding{
+        .binding = HDR_IMAGE_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+    }
+};
+
+struct TonemapPushConstants {
+    float exposure;
+};
+
+const VkPushConstantRange tonemap_push_constant_range = {
+    .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+    .offset = 0,
+    .size = sizeof(TonemapPushConstants)
+};
+
+// One set per frame in flight for the scene pass, plus one tonemap set.
+constexpr uint32_t MAX_DESCRIPTOR_SETS = NUM_FRAMES_IN_FLIGHT + 1;
+
 const std::array descriptor_pool_sizes = {
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = NUM_FRAMES_IN_FLIGHT },
-    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * NUM_FRAMES_IN_FLIGHT }
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * NUM_FRAMES_IN_FLIGHT },
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1 }
 };
+
+std::array<VkPipelineShaderStageCreateInfo, 2> make_shader_stages(VkShaderModule shader_module) {
+    return {
+        VkPipelineShaderStageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = shader_module,
+            .pName = "vert_main"
+        },
+        VkPipelineShaderStageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = shader_module,
+            .pName = "frag_main"
+        }
+    };
+}
 
 struct GpuMesh {
     vlk::Buffer vertex_buffer;
@@ -192,10 +236,12 @@ private:
     vlk::Device create_device();
     VkSurfaceFormatKHR choose_swapchain_surface_format();
     bool recreate_swapchain();
-    void create_depth_image();
+    void create_render_targets();
     vlk::Pipeline create_pipeline() const;
+    vlk::Pipeline create_tonemap_pipeline() const;
     vlk::Buffer create_draw_buffer(uint32_t capacity) const;
     void write_descriptor_set(uint32_t frame_index) const;
+    void write_tonemap_descriptor_set() const;
     void upload_draw_data(std::span<const Draw> draws);
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset = 0);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
@@ -216,8 +262,11 @@ private:
     VkSurfaceFormatKHR vk_surface_format_;
     vlk::Swapchain vk_swapchain_;
     std::optional<vlk::Image> vk_depth_image_;
+    std::optional<vlk::Image> vk_hdr_image_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::Pipeline vk_pipeline_;
+    vlk::DescriptorSetLayout vk_tonemap_desc_set_layout_;
+    vlk::Pipeline vk_tonemap_pipeline_;
     std::vector<GpuMesh> meshes_;
     vlk::Buffer vk_material_buffer_;
     uint32_t material_count_ = 0;
@@ -228,6 +277,7 @@ private:
     std::vector<vlk::Semaphore> vk_present_semaphores_;
     vlk::DescriptorPool vk_descriptor_pool_;
     std::vector<VkDescriptorSet> vk_desc_sets_;
+    VkDescriptorSet vk_tonemap_desc_set_;
     uint32_t frame_index_ = 0;
     bool swapchain_out_of_date_ = false;
 };
@@ -245,15 +295,19 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
     vk_pipeline_{ create_pipeline() },
+    vk_tonemap_desc_set_layout_{ vk_device_, tonemap_desc_set_layout_bindings },
+    vk_tonemap_pipeline_{ create_tonemap_pipeline() },
     vk_material_buffer_{ vk_memory_allocator_,
                          MAX_MATERIALS * sizeof(GpuMaterial),
                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                          0 },
     vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
-    vk_descriptor_pool_{ vk_device_, NUM_FRAMES_IN_FLIGHT, descriptor_pool_sizes },
-    vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layout_, NUM_FRAMES_IN_FLIGHT) }
+    vk_descriptor_pool_{ vk_device_, MAX_DESCRIPTOR_SETS, descriptor_pool_sizes },
+    vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layout_, NUM_FRAMES_IN_FLIGHT) },
+    vk_tonemap_desc_set_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_tonemap_desc_set_layout_, 1)[0] }
 {
-    create_depth_image();
+    create_render_targets();
+    write_tonemap_descriptor_set();
 
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
@@ -451,33 +505,31 @@ bool Renderer::Impl::recreate_swapchain() {
     if (!vk_swapchain_.recreate(window_extent_)) {
         return false;
     }
-    create_depth_image();
+    create_render_targets();
+    write_tonemap_descriptor_set();
 
     swapchain_out_of_date_ = false;
     return true;
 }
 
-void Renderer::Impl::create_depth_image() {
+void Renderer::Impl::create_render_targets() {
     vk_depth_image_.emplace(vk_memory_allocator_,
                             vk_device_,
                             DEPTH_FORMAT,
                             vk_swapchain_.get_extent(),
                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                             VK_IMAGE_ASPECT_DEPTH_BIT);
+    vk_hdr_image_.emplace(vk_memory_allocator_,
+                          vk_device_,
+                          HDR_COLOR_FORMAT,
+                          vk_swapchain_.get_extent(),
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                          VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
 vlk::Pipeline Renderer::Impl::create_pipeline() const {
-    vlk::ShaderModule shader_module{ vk_device_, shaders::simple_spv };
-
-    std::vector<VkPipelineShaderStageCreateInfo> stages(2);
-    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[0].module = shader_module;
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].pName = "vert_main";
-    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[1].module = shader_module;
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].pName = "frag_main";
+    const vlk::ShaderModule shader_module{ vk_device_, shaders::simple_spv };
+    const auto stages = make_shader_stages(shader_module);
 
     const VkVertexInputBindingDescription vertex_binding_description = {
         .binding = 0,
@@ -506,9 +558,23 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
                  .stages = stages,
                  .vertex_bindings = { &vertex_binding_description, 1 },
                  .vertex_attributes = vertex_attribute_descriptions,
-                 .color_attachment_format = vk_surface_format_.format,
+                 .color_attachment_format = HDR_COLOR_FORMAT,
                  .depth_attachment_format = DEPTH_FORMAT,
                  .depth_compare_op = VK_COMPARE_OP_GREATER
+             } };
+}
+
+vlk::Pipeline Renderer::Impl::create_tonemap_pipeline() const {
+    const vlk::ShaderModule shader_module{ vk_device_, shaders::tonemap_spv };
+    const auto stages = make_shader_stages(shader_module);
+
+    return { vk_device_,
+             vk_tonemap_desc_set_layout_,
+             vlk::GraphicsPipelineDesc{
+                 .stages = stages,
+                 .cull_mode = VK_CULL_MODE_NONE,
+                 .color_attachment_format = vk_surface_format_.format,
+                 .push_constant_ranges = { &tonemap_push_constant_range, 1 }
              } };
 }
 
@@ -566,6 +632,24 @@ void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
     vkUpdateDescriptorSets(vk_device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 
+// The HDR image is recreated with the swapchain, after the device is idle, so no command buffer that
+// uses this set is still pending when it is updated.
+void Renderer::Impl::write_tonemap_descriptor_set() const {
+    const VkDescriptorImageInfo hdr_image_info = {
+        .imageView = vk_hdr_image_->get_view(),
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    };
+    const VkWriteDescriptorSet write = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = vk_tonemap_desc_set_,
+        .dstBinding = HDR_IMAGE_BINDING,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        .pImageInfo = &hdr_image_info
+    };
+    vkUpdateDescriptorSets(vk_device_, 1, &write, 0, nullptr);
+}
+
 // Must run after this frame's fence wait and before recording: the draw buffer and descriptor set
 // being replaced may only change once the GPU is done with them, and updating a descriptor set
 // invalidates command buffers that already bound it.
@@ -620,18 +704,23 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     cmd_buffer.begin();
 
+    VkViewport viewport = { 0.0f, 0.0f, static_cast<float>(frame_extent.width), static_cast<float>(frame_extent.height), 0.0f, 1.0f };
+    vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
+    VkRect2D scissor = { { 0, 0 }, frame_extent };
+    vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
+
+    // The HDR and depth images are shared by all frames in flight, so these barriers also order this
+    // frame's writes after the previous frame's use: the tonemap pass reading HDR, the depth test.
     transition_image_layout(cmd_buffer,
-                            image,
+                            *vk_hdr_image_,
                             VK_IMAGE_LAYOUT_UNDEFINED,
                             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                             {},
                             VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                             VK_IMAGE_ASPECT_COLOR_BIT);
 
-    // The single depth image is shared by all frames in flight, so this barrier also orders this
-    // frame's depth writes after the previous frame's.
     transition_image_layout(cmd_buffer,
                             *vk_depth_image_,
                             VK_IMAGE_LAYOUT_UNDEFINED,
@@ -644,15 +733,9 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     const VkClearValue clear_color = { .color = { frame.sky_radiance.r, frame.sky_radiance.g, frame.sky_radiance.b, 1.0f } };
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
-    cmd_buffer.begin_rendering(clear_color, image_view, clear_depth, vk_depth_image_->get_view(), frame_extent);
+    cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), clear_color, vk_depth_image_->get_view(), clear_depth);
 
     cmd_buffer.bind_pipeline(vk_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
-
-    VkViewport viewport = { 0.0f, 0.0f, static_cast<float>(frame_extent.width), static_cast<float>(frame_extent.height), 0.0f, 1.0f };
-    vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
-    VkRect2D scissor = { { 0, 0 }, frame_extent };
-    vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
-
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
 
     for (auto [draw_index, draw] : std::views::enumerate(frame.draws)) {
@@ -665,6 +748,36 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
         vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, static_cast<uint32_t>(draw_index));
     }
+
+    cmd_buffer.end_rendering();
+
+    transition_image_layout(cmd_buffer,
+                            *vk_hdr_image_,
+                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT);
+
+    transition_image_layout(cmd_buffer,
+                            image,
+                            VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                            {},
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT);
+
+    cmd_buffer.begin_rendering(frame_extent, image_view, std::nullopt);
+
+    cmd_buffer.bind_pipeline(vk_tonemap_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
+    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_tonemap_pipeline_.get_layout(), 0, 1, &vk_tonemap_desc_set_, 0, nullptr);
+    const TonemapPushConstants tonemap_constants{ .exposure = frame.camera.exposure };
+    vkCmdPushConstants(cmd_buffer, vk_tonemap_pipeline_.get_layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tonemap_constants), &tonemap_constants);
+    vkCmdDraw(cmd_buffer, 3, 1, 0, 0);
 
     cmd_buffer.end_rendering();
 

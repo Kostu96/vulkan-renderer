@@ -9,7 +9,8 @@ class Sample {
 public:
     virtual ~Sample() = default;
 
-    virtual void render(vkr::Renderer& renderer, float time_seconds) = 0;
+    // The returned frame may refer to the sample's own storage, which must stay valid until the next call.
+    virtual vkr::FrameDesc build_frame(float time_seconds) = 0;
 };
 
 // Each sample defines these; sample_main.cpp runs the SDL application around them.

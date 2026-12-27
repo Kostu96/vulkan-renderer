@@ -113,6 +113,8 @@ find_program(SLANGC_EXECUTABLE
 )
 
 set(SHADER_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
+# Modules imported by the shaders. They have no entry points, so they are not compiled on their own.
+set(SHADER_MODULE_DIR ${SHADER_SOURCE_DIR}/modules)
 set(GENERATED_INCLUDE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(SHADER_OUTPUT_DIR ${GENERATED_INCLUDE_DIR}/shaders)
 
@@ -127,23 +129,27 @@ foreach(SHADER ${SHADER_FILES})
     get_filename_component(FILE_NAME ${SHADER} NAME_WE)
     set(SPIRV_FILE ${SHADER_OUTPUT_DIR}/${FILE_NAME}.spv)
     set(HEADER_FILE ${SHADER_OUTPUT_DIR}/${FILE_NAME}.spv.hpp)
+    set(DEPENDENCY_FILE ${SHADER_OUTPUT_DIR}/${FILE_NAME}.spv.d)
 
     add_custom_command(
         OUTPUT ${HEADER_FILE}
         BYPRODUCTS ${SPIRV_FILE}
         COMMAND ${SLANGC_EXECUTABLE}
             ${SHADER}
+            -I ${SHADER_MODULE_DIR}
             -target spirv
             -profile spirv_1_4
             -emit-spirv-directly
             -fvk-use-entrypoint-name -entry vert_main -entry frag_main
             -o ${SPIRV_FILE}
+            -depfile ${DEPENDENCY_FILE}
         COMMAND ${CMAKE_COMMAND}
             -DINPUT=${SPIRV_FILE}
             -DOUTPUT=${HEADER_FILE}
             -DSYMBOL=${FILE_NAME}_spv
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
         DEPENDS ${SHADER} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
+        DEPFILE ${DEPENDENCY_FILE}
         COMMENT "Compiling and embedding shader ${FILE_NAME}"
         VERBATIM
     )

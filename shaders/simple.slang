@@ -1,3 +1,5 @@
+import frame_uniforms;
+
 struct VertexInput {
     float3 position;
     float3 normal;
@@ -8,14 +10,6 @@ struct VertexOutput {
     float3 world_position;
     float3 normal;
     nointerpolation uint material_index;
-};
-
-struct FrameUniforms {
-    float4x4 view_projection;
-    float3 camera_position;
-    float3 sun_direction;
-    float3 sun_irradiance;
-    float3 sky_radiance;
 };
 
 struct DrawData {
@@ -34,9 +28,6 @@ static const float PI = 3.14159265359;
 static const float DIELECTRIC_F0 = 0.04;
 // Keeps alpha^2 representable and the sun's highlight wider than a pixel.
 static const float MIN_ROUGHNESS = 0.045;
-
-[[vk::binding(0, 0)]]
-ConstantBuffer<FrameUniforms> frame;
 
 [[vk::binding(1, 0)]]
 StructuredBuffer<DrawData> draws;

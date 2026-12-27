@@ -501,13 +501,15 @@ vlk::Pipeline Renderer::Impl::create_pipeline() const {
     };
 
     return { vk_device_,
-             stages,
-             vk_surface_format_.format,
-             DEPTH_FORMAT,
-             VK_COMPARE_OP_GREATER,
-             vertex_binding_description,
-             vertex_attribute_descriptions,
-             vk_desc_set_layout_ };
+             vk_desc_set_layout_,
+             vlk::GraphicsPipelineDesc{
+                 .stages = stages,
+                 .vertex_bindings = { &vertex_binding_description, 1 },
+                 .vertex_attributes = vertex_attribute_descriptions,
+                 .color_attachment_format = vk_surface_format_.format,
+                 .depth_attachment_format = DEPTH_FORMAT,
+                 .depth_compare_op = VK_COMPARE_OP_GREATER
+             } };
 }
 
 vlk::Buffer Renderer::Impl::create_draw_buffer(uint32_t capacity) const {

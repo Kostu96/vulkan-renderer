@@ -424,12 +424,7 @@ vlk::Device Renderer::Impl::create_device() {
     vlk13_features.dynamicRendering = VK_TRUE;
     vlk13_features.synchronization2 = VK_TRUE;
 
-    VkPhysicalDeviceVulkan11Features vlk11_features = {};
-    vlk11_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
-    vlk11_features.shaderDrawParameters = VK_TRUE;
-    vlk11_features.pNext = &vlk13_features;
-
-    return { physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk11_features };
+    return { physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk13_features };
 }
 
 VkSurfaceFormatKHR Renderer::Impl::choose_swapchain_surface_format() {

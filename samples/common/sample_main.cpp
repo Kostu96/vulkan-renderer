@@ -5,13 +5,56 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <charconv>
 #include <chrono>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <print>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
+
+struct Options {
+    int window_width = 1440;
+    int window_height = 900;
+};
+
+int parse_window_dimension(std::string_view option, std::string_view text) {
+    int value = 0;
+    const char* const end = text.data() + text.size();
+    const auto [parsed_end, error] = std::from_chars(text.data(), end, value);
+    if (error != std::errc{} || parsed_end != end || value <= 0) {
+        throw std::invalid_argument{ std::format("{} expects a positive integer, got '{}'.", option, text) };
+    }
+
+    return value;
+}
+
+Options parse_options(int argc, char* argv[]) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view option = argv[i];
+        int* target = nullptr;
+        if (option == "--width") {
+            target = &options.window_width;
+        }
+        else if (option == "--height") {
+            target = &options.window_height;
+        }
+        else {
+            throw std::invalid_argument{ std::format("Unknown argument '{}'.", option) };
+        }
+
+        if (i + 1 == argc) {
+            throw std::invalid_argument{ std::format("{} needs a value.", option) };
+        }
+        *target = parse_window_dimension(option, argv[++i]);
+    }
+
+    return options;
+}
 
 struct App {
     samples::WindowPtr window;
@@ -21,8 +64,8 @@ struct App {
     bool minimized = false;
 };
 
-App* create_app() {
-    auto window = samples::create_window(samples::sample_title(), 1440, 900);
+App* create_app(const Options& options) {
+    auto window = samples::create_window(samples::sample_title(), options.window_width, options.window_height);
 
     vkr::RendererDesc desc{
         .app_name = samples::sample_title(),
@@ -46,13 +89,22 @@ void render_frame(App& app) {
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
+    Options options;
+    try {
+        options = parse_options(argc, argv);
+    }
+    catch (const std::invalid_argument& e) {
+        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>]", e.what(), argv[0]);
+        return SDL_APP_FAILURE;
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::println(std::cerr, "SDL_Init failed: {}.", SDL_GetError());
         return SDL_APP_FAILURE;
     }
 
     try {
-        *appstate = create_app();
+        *appstate = create_app(options);
     }
     catch (const std::exception& e) {
         std::println(std::cerr, "{}", e.what());

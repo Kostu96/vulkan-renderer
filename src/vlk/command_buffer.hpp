@@ -3,6 +3,8 @@
 
 #include <volk/volk.h>
 
+#include <optional>
+
 namespace vlk {
 
 class Buffer;
@@ -15,11 +17,13 @@ public:
 
     void end() const;
 
-    void begin_rendering(VkClearValue clear_color,
+    // Without clear_color the color attachment's previous contents are undefined, for passes that
+    // overwrite every pixel. Without depth_image_view the pass has no depth attachment.
+    void begin_rendering(VkExtent2D render_extent,
                          VkImageView image_view,
-                         VkClearValue clear_depth,
-                         VkImageView depth_image_view,
-                         VkExtent2D render_extent) const noexcept;
+                         std::optional<VkClearValue> clear_color,
+                         VkImageView depth_image_view = VK_NULL_HANDLE,
+                         VkClearValue clear_depth = {}) const noexcept;
 
     void end_rendering() const noexcept;
 

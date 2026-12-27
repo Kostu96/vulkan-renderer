@@ -27,18 +27,18 @@ void CommandBuffer::end() const {
     }
 }
 
-void CommandBuffer::begin_rendering(VkClearValue clear_color,
+void CommandBuffer::begin_rendering(VkExtent2D render_extent,
                                     VkImageView image_view,
-                                    VkClearValue clear_depth,
+                                    std::optional<VkClearValue> clear_color,
                                     VkImageView depth_image_view,
-                                    VkExtent2D render_extent) const noexcept {
+                                    VkClearValue clear_depth) const noexcept {
     const VkRenderingAttachmentInfo attachment_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView = image_view,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue = clear_color
+        .clearValue = clear_color.value_or(VkClearValue{})
     };
 
     const VkRenderingAttachmentInfo depth_attachment_info = {
@@ -56,7 +56,7 @@ void CommandBuffer::begin_rendering(VkClearValue clear_color,
         .layerCount = 1,
         .colorAttachmentCount = 1,
         .pColorAttachments = &attachment_info,
-        .pDepthAttachment = &depth_attachment_info
+        .pDepthAttachment = depth_image_view != VK_NULL_HANDLE ? &depth_attachment_info : nullptr
     };
     vkCmdBeginRendering(handle_, &rendering_info);
 }

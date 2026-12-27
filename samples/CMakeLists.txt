@@ -3,6 +3,10 @@ include(FetchContent)
 if(NOT TARGET SDL3::SDL3)
     set(SDL_SHARED ON)
     set(SDL_STATIC OFF)
+    # The samples use SDL only for windows and events; the renderer creates its own Vulkan surface.
+    foreach(unused AUDIO GPU RENDER CAMERA JOYSTICK HAPTIC HIDAPI POWER SENSOR DIALOG TRAY OPENGL OPENGLES VULKAN TEST_LIBRARY)
+        set(SDL_${unused} OFF)
+    endforeach()
     FetchContent_Declare(
         SDL3
         EXCLUDE_FROM_ALL

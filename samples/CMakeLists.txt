@@ -24,6 +24,7 @@ add_library(samples-common STATIC
     common/sample_main.cpp
     common/sdl_window.cpp
     common/sdl_window.hpp
+    common/utf8_path.hpp
 )
 target_compile_features(samples-common PUBLIC cxx_std_23)
 target_include_directories(samples-common PUBLIC common)

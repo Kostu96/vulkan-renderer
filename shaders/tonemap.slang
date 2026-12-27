@@ -1,3 +1,5 @@
+import fullscreen_triangle;
+
 struct VertexOutput {
     float4 position : SV_Position;
 };
@@ -36,13 +38,10 @@ float3 tonemap_pbr_neutral(float3 color) {
     return lerp(color, float3(new_peak), g);
 }
 
-// A single triangle with clip-space corners (-1, -1), (3, -1) and (-1, 3) covers the whole screen.
 [shader("vertex")]
 VertexOutput vert_main(uint vertex_index : SV_VulkanVertexID) {
-    const float2 corner = float2((vertex_index << 1) & 2, vertex_index & 2);
-
     VertexOutput output;
-    output.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
+    output.position = fullscreen_triangle_position(vertex_index);
     return output;
 }
 

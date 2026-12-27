@@ -1,5 +1,6 @@
 #include "vkr/renderer.hpp"
 #include "shaders/opaque.spv.hpp"
+#include "shaders/sky.spv.hpp"
 #include "shaders/tonemap.spv.hpp"
 #include "utils/non_copyable.hpp"
 #include "vlk/vlk.hpp"
@@ -306,6 +307,7 @@ private:
     bool recreate_swapchain();
     void create_render_targets();
     vlk::Pipeline create_opaque_pipeline() const;
+    vlk::Pipeline create_sky_pipeline() const;
     vlk::Pipeline create_tonemap_pipeline() const;
     vlk::Buffer create_draw_buffer(uint32_t capacity) const;
     void write_descriptor_set(uint32_t frame_index) const;
@@ -334,6 +336,7 @@ private:
     std::optional<vlk::Image> vk_hdr_image_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::Pipeline vk_opaque_pipeline_;
+    vlk::Pipeline vk_sky_pipeline_;
     vlk::DescriptorSetLayout vk_tonemap_desc_set_layout_;
     vlk::Pipeline vk_tonemap_pipeline_;
     std::vector<GpuMesh> meshes_;
@@ -364,6 +367,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
     vk_opaque_pipeline_{ create_opaque_pipeline() },
+    vk_sky_pipeline_{ create_sky_pipeline() },
     vk_tonemap_desc_set_layout_{ vk_device_, tonemap_desc_set_layout_bindings },
     vk_tonemap_pipeline_{ create_tonemap_pipeline() },
     vk_material_buffer_{ vk_memory_allocator_,
@@ -672,6 +676,24 @@ vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
              } };
 }
 
+// The sky triangle lies at the far depth, so it passes the depth test only where no opaque draw wrote
+// depth.
+vlk::Pipeline Renderer::Impl::create_sky_pipeline() const {
+    const vlk::ShaderModule shader_module{ vk_device_, shaders::sky_spv };
+    const auto stages = make_shader_stages(shader_module);
+
+    return { vk_device_,
+             vk_desc_set_layout_,
+             vlk::GraphicsPipelineDesc{
+                 .stages = stages,
+                 .cull_mode = VK_CULL_MODE_NONE,
+                 .color_attachment_format = HDR_COLOR_FORMAT,
+                 .depth_attachment_format = DEPTH_FORMAT,
+                 .depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL,
+                 .depth_write = false
+             } };
+}
+
 vlk::Pipeline Renderer::Impl::create_tonemap_pipeline() const {
     const vlk::ShaderModule shader_module{ vk_device_, shaders::tonemap_spv };
     const auto stages = make_shader_stages(shader_module);
@@ -840,9 +862,9 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                             VK_IMAGE_ASPECT_DEPTH_BIT);
 
-    const VkClearValue clear_color = { .color = { frame.sky_radiance.r, frame.sky_radiance.g, frame.sky_radiance.b, 1.0f } };
+    // The HDR image needs no clear: every pixel is written either by an opaque draw or by the sky.
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
-    cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), clear_color, vk_depth_image_->get_view(), clear_depth);
+    cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), std::nullopt, vk_depth_image_->get_view(), clear_depth);
 
     cmd_buffer.bind_pipeline(vk_opaque_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_opaque_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
@@ -857,6 +879,11 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
         vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, static_cast<uint32_t>(draw_index));
     }
+
+    // Both pipeline layouts use the same descriptor set layout and no push constants, so they are
+    // compatible and the descriptor set bound above stays bound.
+    cmd_buffer.bind_pipeline(vk_sky_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
+    vkCmdDraw(cmd_buffer, 3, 1, 0, 0);
 
     cmd_buffer.end_rendering();
 

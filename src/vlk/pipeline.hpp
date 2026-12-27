@@ -19,6 +19,7 @@ struct GraphicsPipelineDesc {
     // VK_FORMAT_UNDEFINED means no depth attachment, which also disables the depth test.
     VkFormat depth_attachment_format = VK_FORMAT_UNDEFINED;
     VkCompareOp depth_compare_op = VK_COMPARE_OP_ALWAYS;
+    bool depth_write = true;
     std::span<const VkPushConstantRange> push_constant_ranges;
 };
 

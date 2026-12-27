@@ -38,3 +38,4 @@ function(add_sample name)
 endfunction()
 
 add_sample(cube cube/main.cpp)
+add_sample(materials materials/main.cpp)

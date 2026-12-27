@@ -55,6 +55,8 @@ struct DirectionalLight {
 struct FrameDesc {
     Camera camera;
     DirectionalLight sun;
+    // A uniform sky: it lights surfaces equally from every direction and fills the background.
+    glm::vec3 sky_radiance{ 0.05f };
     std::span<const Draw> draws;
 };
 

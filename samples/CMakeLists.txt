@@ -34,14 +34,20 @@ target_link_libraries(samples-common PUBLIC
 )
 set_target_properties(samples-common PROPERTIES FOLDER samples)
 
-# Each sample's test renders this many frames in a window this size and compares the last frame with
-# <name>/reference.png. The update-references target rewrites those images.
-set(SAMPLE_CAPTURE_ARGS --width 800 --height 600 --frames 60)
+# A sample's test <name>-<n> renders n frames in a window this size and compares the last one with
+# <name>/reference-<n>.png. The update-references target rewrites those images.
+set(SAMPLE_CAPTURE_SIZE --width 800 --height 600)
 add_custom_target(update-references)
 set_target_properties(update-references PROPERTIES FOLDER samples)
 
+# add_sample(<name> SOURCES <file>... [TEST_FRAMES <n>...]) adds one test per frame count, 60 by default.
 function(add_sample name)
-    add_executable(${name} ${ARGN})
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;TEST_FRAMES")
+    if(NOT arg_TEST_FRAMES)
+        set(arg_TEST_FRAMES 60)
+    endif()
+
+    add_executable(${name} ${arg_SOURCES})
     target_link_libraries(${name} PRIVATE samples-common)
     set_target_properties(${name} PROPERTIES FOLDER samples)
     add_custom_command(TARGET ${name} POST_BUILD
@@ -49,21 +55,26 @@ function(add_sample name)
         COMMAND_EXPAND_LISTS
     )
 
-    set(reference ${CMAKE_CURRENT_SOURCE_DIR}/${name}/reference.png)
-    add_test(NAME ${name}
-        COMMAND ${name} ${SAMPLE_CAPTURE_ARGS}
-                --screenshot ${CMAKE_CURRENT_BINARY_DIR}/test-output/$<CONFIG>/${name}.png
-                --compare ${reference}
-    )
-    set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan debug callback")
+    foreach(frames IN LISTS arg_TEST_FRAMES)
+        set(test ${name}-${frames})
+        set(capture_args ${SAMPLE_CAPTURE_SIZE} --frames ${frames})
+        set(reference ${CMAKE_CURRENT_SOURCE_DIR}/${name}/reference-${frames}.png)
+        add_test(NAME ${test}
+            COMMAND ${name} ${capture_args}
+                    --screenshot ${CMAKE_CURRENT_BINARY_DIR}/test-output/$<CONFIG>/${test}.png
+                    --compare ${reference}
+        )
+        set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan debug callback")
 
-    add_custom_target(update-${name}-reference
-        COMMAND ${name} ${SAMPLE_CAPTURE_ARGS} --screenshot ${reference}
-        VERBATIM
-    )
-    set_target_properties(update-${name}-reference PROPERTIES FOLDER samples)
-    add_dependencies(update-references update-${name}-reference)
+        add_custom_target(update-${test}-reference
+            COMMAND ${name} ${capture_args} --screenshot ${reference}
+            VERBATIM
+        )
+        set_target_properties(update-${test}-reference PROPERTIES FOLDER samples)
+        add_dependencies(update-references update-${test}-reference)
+    endforeach()
 endfunction()
 
-add_sample(cube cube/main.cpp)
-add_sample(materials materials/main.cpp)
+# Frame n shows the orbiting cube at n - 1 degrees: in front of, beside and partly behind the spinning cube.
+add_sample(cube SOURCES cube/main.cpp TEST_FRAMES 46 136 256)
+add_sample(materials SOURCES materials/main.cpp)

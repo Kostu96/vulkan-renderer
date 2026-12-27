@@ -1,4 +1,5 @@
 #include "image_file.hpp"
+#include "utf8_path.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -7,7 +8,6 @@
 #include <format>
 #include <memory>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 namespace samples {
@@ -17,11 +17,6 @@ namespace {
 constexpr int RGBA_BYTES_PER_PIXEL = 4;
 
 using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
-
-std::string to_utf8(const std::filesystem::path& path) {
-    const std::u8string text = path.u8string();
-    return { text.begin(), text.end() };
-}
 
 }
 
@@ -36,16 +31,16 @@ void write_png(const std::filesystem::path& path, const vkr::CapturedImage& imag
                                                     const_cast<std::uint8_t*>(image.pixels.data()),
                                                     width * RGBA_BYTES_PER_PIXEL),
                               SDL_DestroySurface };
-    if (!surface || !SDL_SavePNG(surface.get(), to_utf8(path).c_str())) {
-        throw std::runtime_error{ std::format("Failed to write '{}': {}", path.string(), SDL_GetError()) };
+    if (!surface || !SDL_SavePNG(surface.get(), path_to_utf8(path).c_str())) {
+        throw std::runtime_error{ std::format("Failed to write '{}': {}", path_to_utf8(path), SDL_GetError()) };
     }
 }
 
 vkr::CapturedImage read_png(const std::filesystem::path& path) {
-    const SurfacePtr loaded{ SDL_LoadPNG(to_utf8(path).c_str()), SDL_DestroySurface };
+    const SurfacePtr loaded{ SDL_LoadPNG(path_to_utf8(path).c_str()), SDL_DestroySurface };
     const SurfacePtr rgba{ loaded ? SDL_ConvertSurface(loaded.get(), SDL_PIXELFORMAT_RGBA32) : nullptr, SDL_DestroySurface };
     if (!rgba) {
-        throw std::runtime_error{ std::format("Failed to read '{}': {}", path.string(), SDL_GetError()) };
+        throw std::runtime_error{ std::format("Failed to read '{}': {}", path_to_utf8(path), SDL_GetError()) };
     }
 
     const std::size_t row_size = static_cast<std::size_t>(rgba->w) * RGBA_BYTES_PER_PIXEL;

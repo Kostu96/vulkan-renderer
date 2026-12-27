@@ -1,6 +1,7 @@
 #include "image_file.hpp"
 #include "sample.hpp"
 #include "sdl_window.hpp"
+#include "utf8_path.hpp"
 
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL.h>
@@ -73,10 +74,10 @@ Options parse_options(int argc, char* argv[]) {
             options.frame_limit = parse_positive_int(option, next_value());
         }
         else if (option == "--screenshot") {
-            options.screenshot_path = next_value();
+            options.screenshot_path = samples::path_from_utf8(next_value());
         }
         else if (option == "--compare") {
-            options.reference_path = next_value();
+            options.reference_path = samples::path_from_utf8(next_value());
         }
         else {
             throw std::invalid_argument{ std::format("Unknown argument '{}'.", option) };
@@ -94,7 +95,7 @@ bool matches_reference(const vkr::CapturedImage& image, const std::filesystem::p
     const vkr::CapturedImage reference = samples::read_png(reference_path);
     if (reference.extent != image.extent) {
         std::println(std::cerr, "The image is {}x{}, but the reference '{}' is {}x{}.",
-                     image.extent.x, image.extent.y, reference_path.string(), reference.extent.x, reference.extent.y);
+                     image.extent.x, image.extent.y, samples::path_to_utf8(reference_path), reference.extent.x, reference.extent.y);
         return false;
     }
 
@@ -116,7 +117,7 @@ bool matches_reference(const vkr::CapturedImage& image, const std::filesystem::p
     const bool matches = differing_fraction <= MAX_DIFFERING_PIXEL_FRACTION;
     std::println(matches ? std::cout : std::cerr,
                  "{} '{}': {} of {} pixels ({:.2f}%) differ by more than {}, the largest channel difference is {}.",
-                 matches ? "Matches" : "Does not match", reference_path.string(), differing_pixels, pixel_count,
+                 matches ? "Matches" : "Does not match", samples::path_to_utf8(reference_path), differing_pixels, pixel_count,
                  differing_fraction * 100.0, CHANNEL_TOLERANCE, largest_difference);
     return matches;
 }

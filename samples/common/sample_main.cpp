@@ -10,6 +10,7 @@
 #include <format>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <print>
 #include <stdexcept>
 #include <string_view>
@@ -19,9 +20,10 @@ namespace {
 struct Options {
     int window_width = 1440;
     int window_height = 900;
+    std::optional<int> frame_limit;
 };
 
-int parse_window_dimension(std::string_view option, std::string_view text) {
+int parse_positive_int(std::string_view option, std::string_view text) {
     int value = 0;
     const char* const end = text.data() + text.size();
     const auto [parsed_end, error] = std::from_chars(text.data(), end, value);
@@ -36,21 +38,25 @@ Options parse_options(int argc, char* argv[]) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
-        int* target = nullptr;
+        const auto next_value = [&] {
+            if (i + 1 == argc) {
+                throw std::invalid_argument{ std::format("{} needs a value.", option) };
+            }
+            return parse_positive_int(option, argv[++i]);
+        };
+
         if (option == "--width") {
-            target = &options.window_width;
+            options.window_width = next_value();
         }
         else if (option == "--height") {
-            target = &options.window_height;
+            options.window_height = next_value();
+        }
+        else if (option == "--frames") {
+            options.frame_limit = next_value();
         }
         else {
             throw std::invalid_argument{ std::format("Unknown argument '{}'.", option) };
         }
-
-        if (i + 1 == argc) {
-            throw std::invalid_argument{ std::format("{} needs a value.", option) };
-        }
-        *target = parse_window_dimension(option, argv[++i]);
     }
 
     return options;
@@ -60,7 +66,9 @@ struct App {
     samples::WindowPtr window;
     vkr::Renderer renderer;
     std::unique_ptr<samples::Sample> sample;
+    std::optional<int> frame_limit;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
+    int frames_rendered = 0;
     bool minimized = false;
 };
 
@@ -78,7 +86,7 @@ App* create_app(const Options& options) {
     vkr::Renderer renderer{ desc };
     auto sample = samples::create_sample(renderer);
 
-    return new App{ std::move(window), std::move(renderer), std::move(sample) };
+    return new App{ std::move(window), std::move(renderer), std::move(sample), options.frame_limit };
 }
 
 void render_frame(App& app) {
@@ -94,7 +102,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         options = parse_options(argc, argv);
     }
     catch (const std::invalid_argument& e) {
-        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>]", e.what(), argv[0]);
+        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--frames <n>]", e.what(), argv[0]);
         return SDL_APP_FAILURE;
     }
 
@@ -149,6 +157,11 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     catch (const std::exception& e) {
         std::println(std::cerr, "{}", e.what());
         return SDL_APP_FAILURE;
+    }
+
+    ++app->frames_rendered;
+    if (app->frame_limit && app->frames_rendered >= *app->frame_limit) {
+        return SDL_APP_SUCCESS;
     }
 
     return SDL_APP_CONTINUE;

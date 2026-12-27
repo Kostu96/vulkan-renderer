@@ -26,9 +26,10 @@ namespace {
 constexpr float CAPTURE_TIME_STEP_SECONDS = 1.0f / 60.0f;
 
 // Drivers round shading slightly differently and may rasterize silhouette pixels differently, so a
-// comparison accepts small channel differences and a small share of differing pixels.
-constexpr int CHANNEL_TOLERANCE = 16;
-constexpr double MAX_DIFFERING_PIXEL_FRACTION = 0.01;
+// comparison accepts small channel differences and a small share of differing pixels. Lavapipe differs
+// from the GPU that rendered the references by at most 1.
+constexpr int CHANNEL_TOLERANCE = 4;
+constexpr double MAX_DIFFERING_PIXEL_FRACTION = 0.001;
 
 constexpr std::size_t RGBA_CHANNELS = 4;
 

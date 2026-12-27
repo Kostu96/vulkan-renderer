@@ -31,6 +31,8 @@ public:
 
     VkExtent2D get_extent() const noexcept { return extent_; }
 
+    VkImageUsageFlags get_image_usage() const noexcept { return image_usage_; }
+
     struct NextImage {
         VkImage image;
         VkImageView image_view;
@@ -51,6 +53,7 @@ private:
     VkPresentModeKHR present_mode_;
     uint32_t requested_image_count_;
     VkExtent2D extent_ = {};
+    VkImageUsageFlags image_usage_ = 0;
     VkSwapchainKHR handle_ = VK_NULL_HANDLE;
     std::vector<VkImage> images_;
     std::vector<ImageView> image_views_;

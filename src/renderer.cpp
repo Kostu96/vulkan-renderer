@@ -15,6 +15,7 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace vkr {
@@ -97,6 +98,70 @@ void transition_image_layout(VkCommandBuffer cmd_buffer,
     deps_info.imageMemoryBarrierCount = 1;
     deps_info.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
+}
+
+constexpr VkDeviceSize CAPTURE_BYTES_PER_PIXEL = 4;
+
+// Copies a rendered swapchain image into buffer and leaves the image in TRANSFER_SRC_OPTIMAL. The
+// host may read the buffer once the submission's fence has signaled.
+void record_image_readback(VkCommandBuffer cmd_buffer, VkImage image, VkExtent2D extent, VkBuffer buffer) {
+    transition_image_layout(cmd_buffer,
+                            image,
+                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_ACCESS_2_TRANSFER_READ_BIT,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_PIPELINE_STAGE_2_COPY_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT);
+
+    const VkBufferImageCopy region = {
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .imageOffset = { 0, 0, 0 },
+        .imageExtent = { extent.width, extent.height, 1 }
+    };
+    vkCmdCopyImageToBuffer(cmd_buffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+
+    const VkMemoryBarrier2 host_read_barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+        .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT
+    };
+    const VkDependencyInfo deps_info = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &host_read_barrier
+    };
+    vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
+}
+
+CapturedImage read_captured_image(const vlk::Buffer& buffer, VkExtent2D extent, VkFormat format) {
+    CapturedImage image{
+        .extent = { extent.width, extent.height },
+        .pixels = std::vector<std::uint8_t>(static_cast<std::size_t>(buffer.get_size()))
+    };
+    buffer.copy_allocation_to_memory(image.pixels.data(), image.pixels.size());
+
+    switch (format) {
+    case VK_FORMAT_R8G8B8A8_SRGB:
+    case VK_FORMAT_R8G8B8A8_UNORM:
+        break;
+    case VK_FORMAT_B8G8R8A8_SRGB:
+    case VK_FORMAT_B8G8R8A8_UNORM:
+        for (std::size_t i = 0; i < image.pixels.size(); i += CAPTURE_BYTES_PER_PIXEL) {
+            std::swap(image.pixels[i], image.pixels[i + 2]);
+        }
+        break;
+    default:
+        throw std::runtime_error{ "Capturing does not support the swapchain format." };
+    }
+
+    return image;
 }
 
 // Right-handed view space looking down -Z, Vulkan clip space (Y down), reverse-Z with an infinite
@@ -231,7 +296,10 @@ public:
     MaterialHandle create_material(const Material& material);
 
     void render(const FrameDesc& frame);
+
+    std::optional<CapturedImage> render_and_capture(const FrameDesc& frame);
 private:
+    bool render_frame(const FrameDesc& frame, CapturedImage* capture);
     vlk::PhysicalDevice choose_physical_device_and_queue_family();
     vlk::Device create_device();
     VkSurfaceFormatKHR choose_swapchain_surface_format();
@@ -248,7 +316,8 @@ private:
                            VkImage image,
                            VkImageView image_view,
                            VkDescriptorSet desc_set,
-                           const FrameDesc& frame);
+                           const FrameDesc& frame,
+                           const vlk::Buffer* readback_buffer);
 
     VkExtent2D window_extent_;
     vlk::Instance vk_instance_;
@@ -378,8 +447,25 @@ MaterialHandle Renderer::Impl::create_material(const Material& material) {
 }
 
 void Renderer::Impl::render(const FrameDesc& frame) {
+    render_frame(frame, nullptr);
+}
+
+std::optional<CapturedImage> Renderer::Impl::render_and_capture(const FrameDesc& frame) {
+    if (!(vk_swapchain_.get_image_usage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+        throw std::runtime_error{ "The swapchain images cannot be copied, so frames cannot be captured." };
+    }
+
+    CapturedImage capture;
+    if (!render_frame(frame, &capture)) {
+        return std::nullopt;
+    }
+
+    return capture;
+}
+
+bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture) {
     if (swapchain_out_of_date_ && !recreate_swapchain()) {
-        return;
+        return false;
     }
 
     vk_draw_fences_[frame_index_].wait();
@@ -389,11 +475,25 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     auto next_image = vk_swapchain_.acquire_next_image(vk_present_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
         swapchain_out_of_date_ = true;
-        return;
+        return false;
+    }
+
+    const VkExtent2D extent = vk_swapchain_.get_extent();
+    std::optional<vlk::Buffer> readback_buffer;
+    if (capture) {
+        readback_buffer.emplace(vk_memory_allocator_,
+                                VkDeviceSize{ extent.width } * extent.height * CAPTURE_BYTES_PER_PIXEL,
+                                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
     }
 
     const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index_];
-    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame);
+    record_cmd_buffer(current_cmd_buffer,
+                      next_image.image,
+                      next_image.image_view,
+                      vk_desc_sets_[frame_index_],
+                      frame,
+                      readback_buffer ? &*readback_buffer : nullptr);
 
     const glm::mat4 projection = make_projection(frame.camera, vk_swapchain_.get_extent());
     const FrameUniforms uniforms{
@@ -419,7 +519,15 @@ void Renderer::Impl::render(const FrameDesc& frame) {
         swapchain_out_of_date_ = true;
     }
 
+    const uint32_t submitted_frame_index = frame_index_;
     frame_index_ = (frame_index_ + 1) % NUM_FRAMES_IN_FLIGHT;
+
+    if (capture) {
+        vk_draw_fences_[submitted_frame_index].wait();
+        *capture = read_captured_image(*readback_buffer, extent, vk_surface_format_.format);
+    }
+
+    return true;
 }
 
 vlk::PhysicalDevice Renderer::Impl::choose_physical_device_and_queue_family() {
@@ -699,7 +807,8 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                                        VkImage image,
                                        VkImageView image_view,
                                        VkDescriptorSet desc_set,
-                                       const FrameDesc& frame) {
+                                       const FrameDesc& frame,
+                                       const vlk::Buffer* readback_buffer) {
     const VkExtent2D frame_extent = vk_swapchain_.get_extent();
 
     cmd_buffer.begin();
@@ -781,15 +890,29 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     cmd_buffer.end_rendering();
 
-    transition_image_layout(cmd_buffer,
-        image,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        {},
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
+    if (readback_buffer) {
+        record_image_readback(cmd_buffer, image, frame_extent, *readback_buffer);
+        transition_image_layout(cmd_buffer,
+                                image,
+                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                {},
+                                {},
+                                VK_PIPELINE_STAGE_2_COPY_BIT,
+                                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+                                VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+    else {
+        transition_image_layout(cmd_buffer,
+                                image,
+                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                {},
+                                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+                                VK_IMAGE_ASPECT_COLOR_BIT);
+    }
 
     cmd_buffer.end();
 }
@@ -817,6 +940,10 @@ MaterialHandle Renderer::create_material(const Material& material) {
 
 void Renderer::render(const FrameDesc& frame) {
     impl_->render(frame);
+}
+
+std::optional<CapturedImage> Renderer::render_and_capture(const FrameDesc& frame) {
+    return impl_->render_and_capture(frame);
 }
 
 }

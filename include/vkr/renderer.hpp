@@ -5,8 +5,10 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace vkr {
 
@@ -62,6 +64,12 @@ struct FrameDesc {
     std::span<const Draw> draws;
 };
 
+// 8-bit RGBA pixels as presented (sRGB-encoded), rows from top to bottom.
+struct CapturedImage {
+    glm::uvec2 extent{ 0, 0 };
+    std::vector<std::uint8_t> pixels;
+};
+
 struct RendererDesc {
     std::string app_name;
     WindowHandle window;
@@ -86,6 +94,10 @@ public:
     MaterialHandle create_material(const Material& material);
 
     void render(const FrameDesc& frame);
+
+    // Renders like render() and returns the presented image, waiting for the GPU to finish the frame.
+    // Returns std::nullopt when no frame could be rendered, for example while the window is minimised.
+    std::optional<CapturedImage> render_and_capture(const FrameDesc& frame);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

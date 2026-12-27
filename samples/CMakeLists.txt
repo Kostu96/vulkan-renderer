@@ -14,6 +14,8 @@ if(NOT TARGET SDL3::SDL3)
 endif()
 
 add_library(samples-common STATIC
+    common/sample.hpp
+    common/sample_main.cpp
     common/sdl_window.cpp
     common/sdl_window.hpp
 )

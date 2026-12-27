@@ -22,7 +22,17 @@ jobs:
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
           vulkan_version: ${{ env.VULKAN_SDK_VERSION }}
-          install_runtime: false
+          install_runtime: true
+          install_lavapipe: true
+
+      # The runner has no GPU: the samples' tests run on lavapipe, Mesa's CPU Vulkan driver.
+      - name: Make the Vulkan loader and validation layer findable
+        run: |
+          Add-Content $env:GITHUB_PATH "$env:VULKAN_SDK\runtime\x64"
+          Add-Content $env:GITHUB_ENV "VK_ADD_LAYER_PATH=$env:VULKAN_SDK\Bin"
+
+      - name: Show the Vulkan device
+        run: '& "$env:VULKAN_SDK\Bin\vulkaninfoSDK.exe" --summary'
 
       - name: Configure
         run: cmake --preset default
@@ -32,3 +42,16 @@ jobs:
 
       - name: Build Release
         run: cmake --build --preset release
+
+      - name: Test Debug
+        run: ctest --preset debug
+
+      - name: Test Release
+        run: ctest --preset release
+
+      - name: Upload test images
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: build/samples/test-output/

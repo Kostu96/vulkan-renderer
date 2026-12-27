@@ -156,5 +156,6 @@ source_group(generated FILES ${EMBEDDED_SHADERS})
 target_include_directories(vulkan-renderer PRIVATE ${GENERATED_INCLUDE_DIR})
 
 if(VKR_BUILD_SAMPLES)
+    enable_testing()
     add_subdirectory(samples)
 endif()

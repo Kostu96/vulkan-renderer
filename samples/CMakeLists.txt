@@ -41,6 +41,12 @@ target_link_libraries(samples-common PUBLIC
 )
 set_target_properties(samples-common PROPERTIES FOLDER samples)
 
+# Each sample's test renders this many frames in a window this size and compares the last frame with
+# <name>/reference.png. The update-references target rewrites those images.
+set(SAMPLE_CAPTURE_ARGS --width 800 --height 600 --frames 60)
+add_custom_target(update-references)
+set_target_properties(update-references PROPERTIES FOLDER samples)
+
 function(add_sample name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE samples-common)
@@ -49,6 +55,21 @@ function(add_sample name)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${name}> $<TARGET_FILE_DIR:${name}>
         COMMAND_EXPAND_LISTS
     )
+
+    set(reference ${CMAKE_CURRENT_SOURCE_DIR}/${name}/reference.png)
+    add_test(NAME ${name}
+        COMMAND ${name} ${SAMPLE_CAPTURE_ARGS}
+                --screenshot ${CMAKE_CURRENT_BINARY_DIR}/test-output/$<CONFIG>/${name}.png
+                --compare ${reference}
+    )
+    set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan debug callback")
+
+    add_custom_target(update-${name}-reference
+        COMMAND ${name} ${SAMPLE_CAPTURE_ARGS} --screenshot ${reference}
+        VERBATIM
+    )
+    set_target_properties(update-${name}-reference PROPERTIES FOLDER samples)
+    add_dependencies(update-references update-${name}-reference)
 endfunction()
 
 add_sample(cube cube/main.cpp)

@@ -58,7 +58,7 @@ Pipeline::Pipeline(const Device& device, const DescriptorSetLayout& desc_set_lay
     const VkPipelineDepthStencilStateCreateInfo depth_stencil_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = has_depth,
-        .depthWriteEnable = has_depth,
+        .depthWriteEnable = has_depth && desc.depth_write,
         .depthCompareOp = desc.depth_compare_op,
         .depthBoundsTestEnable = VK_FALSE,
         .stencilTestEnable = VK_FALSE

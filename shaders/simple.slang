@@ -15,6 +15,7 @@ struct FrameUniforms {
     float3 camera_position;
     float3 sun_direction;
     float3 sun_irradiance;
+    float3 sky_radiance;
 };
 
 struct DrawData {
@@ -29,7 +30,6 @@ struct Material {
 };
 
 static const float PI = 3.14159265359;
-static const float3 AMBIENT_RADIANCE = float3(0.05, 0.05, 0.05);
 // Reflectance at normal incidence of common dielectrics (index of refraction around 1.5).
 static const float DIELECTRIC_F0 = 0.04;
 // Keeps alpha^2 representable and the sun's highlight wider than a pixel.
@@ -124,7 +124,7 @@ float4 frag_main(VertexOutput input) : SV_Target {
                                * fresnel_schlick(v_dot_h, f0);
     const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l;
 
-    const float3 ambient = (diffuse_color + ambient_specular_reflectance(f0, roughness, n_dot_v)) * AMBIENT_RADIANCE;
+    const float3 sky = (diffuse_color + ambient_specular_reflectance(f0, roughness, n_dot_v)) * frame.sky_radiance;
 
-    return float4(sun + ambient, 1.0);
+    return float4(sun + sky, 1.0);
 }

@@ -117,6 +117,7 @@ struct FrameUniforms {
     alignas(16) glm::vec3 camera_position;
     alignas(16) glm::vec3 sun_direction;
     alignas(16) glm::vec3 sun_irradiance;
+    alignas(16) glm::vec3 sky_radiance;
 };
 
 // GpuDrawData and GpuMaterial match the std430 layouts of DrawData and Material in the shader: a
@@ -201,7 +202,7 @@ private:
                            VkImage image,
                            VkImageView image_view,
                            VkDescriptorSet desc_set,
-                           std::span<const Draw> draws);
+                           const FrameDesc& frame);
 
     VkExtent2D window_extent_;
     vlk::Instance vk_instance_;
@@ -338,14 +339,15 @@ void Renderer::Impl::render(const FrameDesc& frame) {
     }
 
     const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index_];
-    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame.draws);
+    record_cmd_buffer(current_cmd_buffer, next_image.image, next_image.image_view, vk_desc_sets_[frame_index_], frame);
 
     const glm::mat4 projection = make_projection(frame.camera, vk_swapchain_.get_extent());
     const FrameUniforms uniforms{
         .view_projection = projection * frame.camera.view,
         .camera_position = glm::vec3{ glm::inverse(frame.camera.view)[3] },
         .sun_direction = glm::normalize(frame.sun.direction),
-        .sun_irradiance = frame.sun.color * frame.sun.intensity
+        .sun_irradiance = frame.sun.color * frame.sun.intensity,
+        .sky_radiance = frame.sky_radiance
     };
     vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 
@@ -616,7 +618,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                                        VkImage image,
                                        VkImageView image_view,
                                        VkDescriptorSet desc_set,
-                                       std::span<const Draw> draws) {
+                                       const FrameDesc& frame) {
     const VkExtent2D frame_extent = vk_swapchain_.get_extent();
 
     cmd_buffer.begin();
@@ -643,7 +645,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                             VK_IMAGE_ASPECT_DEPTH_BIT);
 
-    const VkClearValue clear_color = { .color = { 0.0f, 0.0f, 0.0f, 1.0f } };
+    const VkClearValue clear_color = { .color = { frame.sky_radiance.r, frame.sky_radiance.g, frame.sky_radiance.b, 1.0f } };
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
     cmd_buffer.begin_rendering(clear_color, image_view, clear_depth, vk_depth_image_->get_view(), frame_extent);
 
@@ -656,7 +658,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
 
-    for (auto [draw_index, draw] : std::views::enumerate(draws)) {
+    for (auto [draw_index, draw] : std::views::enumerate(frame.draws)) {
         const GpuMesh& mesh = meshes_[draw.mesh.index];
 
         const VkBuffer vertex_buffer = mesh.vertex_buffer;

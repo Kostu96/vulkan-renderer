@@ -6,7 +6,7 @@
 namespace vlk {
 
 Device::Device(PhysicalDevice physical_device,
-               std::span<VkDeviceQueueCreateInfo> queues,
+               std::span<const VkDeviceQueueCreateInfo> queues,
                std::span<const char* const> extensions,
                const void* next) :
     physical_device_{ physical_device }

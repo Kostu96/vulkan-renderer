@@ -1,11 +1,9 @@
+#include "meshes.hpp"
 #include "sample.hpp"
 
-#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
-#include <cmath>
-#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -28,35 +26,10 @@ constexpr int roughness_steps = 8;
 constexpr float sphere_radius = 0.45f;
 constexpr float sphere_spacing = 1.1f;
 
-// Rings run from the north pole (+Z) to the south pole. Seams duplicate vertices so each ring closes.
-vkr::MeshHandle create_sphere(vkr::Renderer& renderer, float radius, std::uint32_t rings, std::uint32_t segments) {
-    std::vector<vkr::Vertex> vertices;
-    for (std::uint32_t ring = 0; ring <= rings; ++ring) {
-        const float polar = glm::pi<float>() * static_cast<float>(ring) / static_cast<float>(rings);
-        for (std::uint32_t segment = 0; segment <= segments; ++segment) {
-            const float azimuth = glm::two_pi<float>() * static_cast<float>(segment) / static_cast<float>(segments);
-            const glm::vec3 normal{ std::sin(polar) * std::cos(azimuth), std::sin(polar) * std::sin(azimuth), std::cos(polar) };
-            vertices.push_back({ .position = normal * radius, .normal = normal });
-        }
-    }
-
-    std::vector<std::uint32_t> indices;
-    for (std::uint32_t ring = 0; ring < rings; ++ring) {
-        for (std::uint32_t segment = 0; segment < segments; ++segment) {
-            const std::uint32_t top_left = ring * (segments + 1) + segment;
-            const std::uint32_t bottom_left = top_left + segments + 1;
-            indices.insert(indices.end(), { top_left, bottom_left, bottom_left + 1,
-                                            top_left, bottom_left + 1, top_left + 1 });
-        }
-    }
-
-    return renderer.create_mesh(vertices, indices);
-}
-
 class MaterialsSample final : public samples::Sample {
 public:
     explicit MaterialsSample(vkr::Renderer& renderer) :
-        sphere_{ create_sphere(renderer, sphere_radius, 32, 64) } {
+        sphere_{ samples::create_sphere_mesh(renderer, sphere_radius, 32, 64) } {
         const float row_center = static_cast<float>(material_rows.size() - 1) / 2.0f;
         const float column_center = static_cast<float>(roughness_steps - 1) / 2.0f;
 

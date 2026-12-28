@@ -77,6 +77,16 @@ float3 ambient_specular_reflectance(float3 f0, float roughness, float n_dot_v) {
     return f0 * scale_bias.x + scale_bias.y;
 }
 
+// Approximates the sky and ground seen through a GGX lobe around the reflection direction: the
+// horizon softens over about alpha, and as alpha reaches 1 the result becomes the cosine-weighted
+// average that diffuse surfaces see.
+float3 ambient_specular_radiance(float3 reflection, float alpha) {
+    const float sky_weight = smoothstep(-alpha, alpha, reflection.z);
+    const float3 sharp = lerp(frame.ground_radiance, sky_gradient_radiance(saturate(reflection.z)), sky_weight);
+    const float3 blurred = ambient_irradiance(reflection) / PI;
+    return lerp(sharp, blurred, alpha);
+}
+
 // The renderer passes each draw's index as firstInstance, so the instance index selects its DrawData.
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID) {
@@ -116,10 +126,9 @@ float4 frag_main(VertexOutput input) : SV_Target {
                                * fresnel_schlick(v_dot_h, f0);
     const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l;
 
-    // The specular lobe sees the sky and ground fully blurred, as if every surface were rough.
-    const float3 r = reflect(-v, n);
     const float3 ambient_diffuse = diffuse_brdf * ambient_irradiance(n);
-    const float3 ambient_specular = ambient_specular_reflectance(f0, roughness, n_dot_v) * ambient_irradiance(r) / PI;
+    const float3 ambient_specular = ambient_specular_reflectance(f0, roughness, n_dot_v)
+                                  * ambient_specular_radiance(reflect(-v, n), alpha);
 
     return float4(sun + ambient_diffuse + ambient_specular, 1.0);
 }

@@ -56,11 +56,28 @@ struct DirectionalLight {
     float intensity = 1.0f;
 };
 
+// The sky blends from the horizon color to the zenith color with elevation; it lights the scene and
+// fills the background. The ground below the horizon reflects the sun and the sky.
+struct Sky {
+    glm::vec3 zenith_radiance{ 0.05f };
+    glm::vec3 horizon_radiance{ 0.05f };
+    glm::vec3 ground_albedo{ 0.2f };
+};
+
+// How the sky blends from the horizon color (0) to the zenith color (1) with z = sin(elevation).
+enum class SkyGradient {
+    // 1 - (1 - z)^3: a low horizon band, almost all zenith color above 30 degrees.
+    Cubic,
+    // sqrt(z): changes gradually all the way up.
+    SquareRoot,
+    // z: the horizon color reaches high, a hazy look.
+    Linear
+};
+
 struct FrameDesc {
     Camera camera;
     DirectionalLight sun;
-    // A uniform sky: it lights surfaces equally from every direction and fills the background.
-    glm::vec3 sky_radiance{ 0.05f };
+    Sky sky;
     std::span<const Draw> draws;
 };
 
@@ -74,6 +91,7 @@ struct RendererDesc {
     std::string app_name;
     WindowHandle window;
     glm::uvec2 extent{ 0, 0 };
+    SkyGradient sky_gradient = SkyGradient::Cubic;
     bool enable_validation = false;
 };
 

@@ -1,9 +1,16 @@
 struct FrameUniforms {
     float4x4 view_projection;
+    float4x4 inverse_view_projection;
     float3 camera_position;
     float3 sun_direction;
     float3 sun_irradiance;
-    float3 sky_radiance;
+    float3 sky_zenith_radiance;
+    float3 sky_horizon_radiance;
+    float3 ground_radiance;
+    // Irradiance from the sky and the ground on surfaces facing up, sideways and down.
+    float3 ambient_irradiance_up;
+    float3 ambient_irradiance_side;
+    float3 ambient_irradiance_down;
 };
 
 [[vk::binding(0, 0)]]

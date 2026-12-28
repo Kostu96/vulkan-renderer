@@ -315,7 +315,9 @@ struct FrameUniforms {
     glm::mat4 inverse_view_projection;
     alignas(16) glm::vec3 camera_position;
     alignas(16) glm::vec3 sun_direction;
+    float sun_angular_radius;
     alignas(16) glm::vec3 sun_irradiance;
+    alignas(16) glm::vec3 sun_disk_radiance;
     alignas(16) glm::vec3 sky_zenith_radiance;
     alignas(16) glm::vec3 sky_horizon_radiance;
     alignas(16) glm::vec3 ground_radiance;
@@ -364,11 +366,23 @@ SkyGradientIntegrals integrate_sky_gradient(SkyGradient gradient) {
              .side = static_cast<float>(2.0 / std::numbers::pi * side / steps) };
 }
 
+// Spreads the light's irradiance evenly over its disk, whose solid angle is 4 pi sin^2(r / 2).
+glm::vec3 disk_radiance(const CelestialLight& light) {
+    if (light.angular_radius <= 0.0f) {
+        return glm::vec3(0.0f);
+    }
+
+    const float sin_half_radius = std::sin(0.5f * light.angular_radius);
+    const float solid_angle = 4.0f * std::numbers::pi_v<float> * sin_half_radius * sin_half_radius;
+    return light.light.color * light.light.intensity / solid_angle;
+}
+
 FrameUniforms make_frame_uniforms(const FrameDesc& frame, VkExtent2D extent, SkyGradientIntegrals sky_integrals) {
     constexpr float pi = std::numbers::pi_v<float>;
     const Sky& sky = frame.sky;
-    const glm::vec3 sun_direction = glm::normalize(frame.sun.direction);
-    const glm::vec3 sun_irradiance = frame.sun.color * frame.sun.intensity;
+    const DirectionalLight& sun = frame.sun.light;
+    const glm::vec3 sun_direction = glm::normalize(sun.direction);
+    const glm::vec3 sun_irradiance = sun.color * sun.intensity;
 
     const glm::vec3 sky_gradient_range = sky.zenith_radiance - sky.horizon_radiance;
     const glm::vec3 sky_irradiance_up = pi * (sky.horizon_radiance + sky_gradient_range * sky_integrals.up);
@@ -384,7 +398,9 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame, VkExtent2D extent, Sky
         .inverse_view_projection = glm::inverse(view_projection),
         .camera_position = glm::vec3{ glm::inverse(frame.camera.view)[3] },
         .sun_direction = sun_direction,
+        .sun_angular_radius = std::max(frame.sun.angular_radius, 0.0f),
         .sun_irradiance = sun_irradiance,
+        .sun_disk_radiance = disk_radiance(frame.sun),
         .sky_zenith_radiance = sky.zenith_radiance,
         .sky_horizon_radiance = sky.horizon_radiance,
         .ground_radiance = ground_radiance,

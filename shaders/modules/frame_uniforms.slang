@@ -3,7 +3,9 @@ struct FrameUniforms {
     float4x4 inverse_view_projection;
     float3 camera_position;
     float3 sun_direction;
+    float sun_angular_radius;
     float3 sun_irradiance;
+    float3 sun_disk_radiance;
     float3 sky_zenith_radiance;
     float3 sky_horizon_radiance;
     float3 ground_radiance;

@@ -56,6 +56,14 @@ struct DirectionalLight {
     float intensity = 1.0f;
 };
 
+// A directional light that the sky also shows as a disk, as bright as its irradiance spread over the
+// disk. An angular radius of 0 draws no disk.
+struct CelestialLight {
+    DirectionalLight light;
+    // Half the angle the disk spans; the default is the real sun's.
+    float angular_radius = glm::radians(0.265f);
+};
+
 // The sky blends from the horizon color to the zenith color with elevation; it lights the scene and
 // fills the background. The ground below the horizon reflects the sun and the sky.
 struct Sky {
@@ -76,7 +84,7 @@ enum class SkyGradient {
 
 struct FrameDesc {
     Camera camera;
-    DirectionalLight sun;
+    CelestialLight sun;
     Sky sky;
     std::span<const Draw> draws;
 };

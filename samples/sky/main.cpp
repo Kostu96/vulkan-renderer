@@ -139,7 +139,8 @@ public:
                 .bloom_strength = samples::BLOOM_STRENGTH
             },
             .sun = { .light = { .direction = -to_sun, .color = key.sun_color, .intensity = key.sun_intensity }, .angular_radius = sun_angular_radius,
-                     .glow_radiance = key.glow_radiance, .glow_angular_radius = glm::radians(key.glow_angular_radius_degrees) },
+                     .glow_radiance = key.glow_radiance, .glow_angular_radius = glm::radians(key.glow_angular_radius_degrees),
+                     .casts_shadows = true },
             .sky = { .zenith_radiance = key.zenith_radiance, .horizon_radiance = key.horizon_radiance, .ground_albedo = ground_albedo },
             .draws = draws_
         };

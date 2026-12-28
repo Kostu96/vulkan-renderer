@@ -12,5 +12,5 @@ ConstantBuffer<ShadowPassConstants> constants;
 [shader("vertex")]
 float4 vert_main(float3 position, uint draw_index : SV_VulkanInstanceID) : SV_Position {
     const float4 world_position = mul(draws[draw_index].model, float4(position, 1.0));
-    return mul(frame.shadow_view_projections[constants.shadow_view_index], world_position);
+    return mul(frame.shadow_views[constants.shadow_view_index].view_projection, world_position);
 }

@@ -45,8 +45,9 @@ Pipeline::Pipeline(const Device& device, const PipelineLayout& layout, const Gra
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = desc.cull_mode,
         .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        .depthBiasEnable = VK_FALSE,
-        .depthBiasSlopeFactor = 1.0f,
+        .depthBiasEnable = desc.depth_bias_constant != 0.0f || desc.depth_bias_slope != 0.0f,
+        .depthBiasConstantFactor = desc.depth_bias_constant,
+        .depthBiasSlopeFactor = desc.depth_bias_slope,
         .lineWidth = 1.0f
     };
 

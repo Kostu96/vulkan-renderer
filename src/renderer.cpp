@@ -50,6 +50,14 @@ constexpr float SHADOW_MAP_CLEAR_DEPTH = 1.0f;
 constexpr uint32_t MAX_SHADOW_VIEWS = 4;
 constexpr uint32_t SUN_CASCADE_COUNT = 1;
 constexpr float SUN_SHADOW_DISTANCE = 60.0f;
+// A surface's own depth in the shadow map is quantized and filtered over several texels, so without a
+// margin half of it shadows itself (acne). The shadow pass pushes depth away from the light by the
+// constant (in D16 steps) plus the slope factor times the polygon's depth slope, which grows as the
+// light grazes the surface; the scene pass looks the receiver up from a point moved off the surface
+// along its normal by this many texels, scaled down as the surface faces the light.
+constexpr float SHADOW_DEPTH_BIAS_CONSTANT = 1.0f;
+constexpr float SHADOW_DEPTH_BIAS_SLOPE = 2.0f;
+constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
 
 const std::vector<const char*> required_device_extensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME
@@ -371,9 +379,17 @@ glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
     return projection;
 }
 
+// Matches the std140 layout of ShadowView in the shader.
+struct alignas(16) GpuShadowView {
+    glm::mat4 view_projection;
+    // How far a receiver moves along its normal before it looks up its depth, in world units.
+    float normal_offset;
+};
+static_assert(sizeof(GpuShadowView) == 80);
+
 // The layers of the shadow map, each rendered from its own view.
 struct ShadowViews {
-    std::array<glm::mat4, MAX_SHADOW_VIEWS> view_projections{};
+    std::array<GpuShadowView, MAX_SHADOW_VIEWS> views{};
     uint32_t count = 0;
     // The sun's cascades are the first views.
     uint32_t sun_cascade_count = 0;
@@ -383,7 +399,7 @@ struct ShadowViews {
 // from the near plane to shadow_distance. The sphere's size depends only on the lens, not on where the
 // camera looks, and its center moves in whole shadow map texels, so a shadow's edge stays on the same
 // texels while the camera moves or turns.
-glm::mat4 fit_directional_shadow_view(const Camera& camera, VkExtent2D extent, glm::vec3 light_direction, float shadow_distance) {
+GpuShadowView fit_directional_shadow_view(const Camera& camera, VkExtent2D extent, glm::vec3 light_direction, float shadow_distance) {
     const float near_distance = camera.near_plane;
     const float far_distance = shadow_distance;
     const float tan_half_fov = std::tan(camera.vertical_fov_radians * 0.5f);
@@ -415,13 +431,13 @@ glm::mat4 fit_directional_shadow_view(const Camera& camera, VkExtent2D extent, g
     // flipped like the camera's projection, so the same faces are front-facing.
     glm::mat4 projection = glm::orthoRH_ZO(-radius, radius, -radius, radius, -radius, radius);
     projection[1][1] = -projection[1][1];
-    return projection * light_view;
+    return { .view_projection = projection * light_view, .normal_offset = SHADOW_NORMAL_OFFSET_TEXELS * texel_size };
 }
 
 ShadowViews make_shadow_views(const FrameDesc& frame, VkExtent2D extent) {
     ShadowViews views;
     if (frame.sun.casts_shadows) {
-        views.view_projections[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(frame.sun.light.direction), SUN_SHADOW_DISTANCE);
+        views.views[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(frame.sun.light.direction), SUN_SHADOW_DISTANCE);
         views.count = SUN_CASCADE_COUNT;
         views.sun_cascade_count = SUN_CASCADE_COUNT;
     }
@@ -445,7 +461,7 @@ struct FrameUniforms {
     alignas(16) glm::vec3 ambient_irradiance_up;
     alignas(16) glm::vec3 ambient_irradiance_side;
     alignas(16) glm::vec3 ambient_irradiance_down;
-    alignas(16) std::array<glm::mat4, MAX_SHADOW_VIEWS> shadow_view_projections;
+    alignas(16) std::array<GpuShadowView, MAX_SHADOW_VIEWS> shadow_views;
     uint32_t sun_shadow_cascade_count;
 };
 
@@ -535,7 +551,7 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame,
         .ambient_irradiance_up = sky_irradiance_up,
         .ambient_irradiance_side = sky_irradiance_side + 0.5f * pi * ground_radiance,
         .ambient_irradiance_down = pi * ground_radiance,
-        .shadow_view_projections = shadow_views.view_projections,
+        .shadow_views = shadow_views.views,
         .sun_shadow_cascade_count = shadow_views.sun_cascade_count
     };
 }
@@ -1120,7 +1136,9 @@ vlk::Pipeline Renderer::Impl::create_shadow_pipeline() const {
                  .vertex_attributes = { &vertex_attribute_descriptions[0], 1 },
                  .depth_attachment_format = SHADOW_MAP_FORMAT,
                  .depth_compare_op = VK_COMPARE_OP_LESS,
-                 .depth_clamp = true
+                 .depth_clamp = true,
+                 .depth_bias_constant = SHADOW_DEPTH_BIAS_CONSTANT,
+                 .depth_bias_slope = SHADOW_DEPTH_BIAS_SLOPE
              } };
 }
 

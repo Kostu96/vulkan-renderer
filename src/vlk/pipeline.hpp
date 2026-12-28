@@ -24,6 +24,10 @@ struct GraphicsPipelineDesc {
     // Clamps depth to the viewport's range instead of clipping geometry at the near and far planes.
     // Needs the depthClamp device feature.
     bool depth_clamp = false;
+    // Added to each fragment's depth: constant in units of the depth format's smallest step, slope
+    // times the polygon's largest depth change per pixel. Both 0 disable the bias.
+    float depth_bias_constant = 0.0f;
+    float depth_bias_slope = 0.0f;
     // Blends the output over the attachment: rgb = src.rgb + dst.rgb * (1 - src.a).
     bool premultiplied_alpha_blend = false;
 };

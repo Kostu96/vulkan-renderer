@@ -1,6 +1,13 @@
 // Must match MAX_SHADOW_VIEWS in renderer.cpp.
 static const uint MAX_SHADOW_VIEWS = 4;
 
+struct ShadowView {
+    // World space to the clip space of the view's shadow map layer.
+    float4x4 view_projection;
+    // How far a receiver moves along its normal before it looks up its depth, in world units.
+    float normal_offset;
+};
+
 struct FrameUniforms {
     float4x4 view_projection;
     float4x4 inverse_view_projection;
@@ -18,8 +25,8 @@ struct FrameUniforms {
     float3 ambient_irradiance_up;
     float3 ambient_irradiance_side;
     float3 ambient_irradiance_down;
-    // World space to the clip space of each shadow map layer.
-    float4x4 shadow_view_projections[MAX_SHADOW_VIEWS];
+    // One per shadow map layer.
+    ShadowView shadow_views[MAX_SHADOW_VIEWS];
     // The sun's cascades are the first shadow views; 0 means the sun casts no shadows.
     uint sun_shadow_cascade_count;
 };

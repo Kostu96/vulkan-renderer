@@ -223,8 +223,8 @@ void transition_image_layout(VkCommandBuffer cmd_buffer, const ImageTransition& 
 
 constexpr VkDeviceSize CAPTURE_BYTES_PER_PIXEL = 4;
 
-// Copies a rendered swapchain image into buffer and leaves the image in TRANSFER_SRC_OPTIMAL. The
-// host may read the buffer once the submission's fence has signaled.
+// Copies a rendered swapchain image into buffer and leaves the image ready to present. The host may
+// read the buffer once the submission's fence has signaled.
 void record_image_readback(VkCommandBuffer cmd_buffer, VkImage image, VkExtent2D extent, VkBuffer buffer) {
     transition_image_layout(cmd_buffer, {
         .image = image,
@@ -260,6 +260,15 @@ void record_image_readback(VkCommandBuffer cmd_buffer, VkImage image, VkExtent2D
         .pMemoryBarriers = &host_read_barrier
     };
     vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
+
+    transition_image_layout(cmd_buffer, {
+        .image = image,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        .src_stage = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
+    });
 }
 
 CapturedImage read_captured_image(const vlk::Buffer& buffer, VkExtent2D extent, VkFormat format) {
@@ -1080,14 +1089,6 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     if (readback_buffer) {
         record_image_readback(cmd_buffer, image, frame_extent, *readback_buffer);
-        transition_image_layout(cmd_buffer, {
-            .image = image,
-            .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
-            .old_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            .src_stage = VK_PIPELINE_STAGE_2_COPY_BIT,
-            .dst_stage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
-        });
     }
     else {
         transition_image_layout(cmd_buffer, {

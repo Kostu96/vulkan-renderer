@@ -24,6 +24,9 @@ jobs:
           vulkan_version: ${{ env.VULKAN_SDK_VERSION }}
           install_runtime: true
           install_lavapipe: true
+          # Finding the lavapipe release calls the GitHub API, whose unauthenticated limit is shared by
+          # every job on the runner's IP address.
+          github_token: ${{ github.token }}
 
       # The runner has no GPU: the samples' tests run on lavapipe, Mesa's CPU Vulkan driver.
       - name: Make the Vulkan loader and validation layer findable

@@ -14,7 +14,8 @@ class Instance final :
 public:
     Instance(const VkApplicationInfo& app_info,
              const std::vector<const char*>& extensions,
-             const std::vector<const char*>& layers);
+             const std::vector<const char*>& layers,
+             const void* next = nullptr);
 
     ~Instance();
 
@@ -22,7 +23,7 @@ public:
 
     operator VkInstance() const noexcept { return handle_; }
 
-    static std::vector<VkExtensionProperties> get_extension_properties();
+    static std::vector<VkExtensionProperties> get_extension_properties(const char* layer_name = nullptr);
 
     static std::vector<VkLayerProperties> get_layer_properties();
 private:

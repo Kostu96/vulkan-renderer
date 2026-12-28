@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <iterator>
 #include <format>
 #include <print>
 #include <stdexcept>
@@ -74,16 +75,8 @@ namespace vlk {
 
 Instance::Instance(const VkApplicationInfo& app_info,
                    const std::vector<const char*>& extensions,
-                   const std::vector<const char*>& layers) {
-    auto instance_extension_props = get_extension_properties();
-    for (auto& extension : extensions) {
-        if (std::ranges::none_of(instance_extension_props,
-            [extension](auto& extension_prop) {
-                return strcmp(extension_prop.extensionName, extension) == 0; })) {
-            throw std::runtime_error(std::format("Required Vulkan extension is not supported: {}.", extension));
-        }
-    }
-
+                   const std::vector<const char*>& layers,
+                   const void* next) {
     auto instance_layer_props = get_layer_properties();
     for (auto& layer : layers) {
         if (std::ranges::none_of(instance_layer_props,
@@ -93,15 +86,29 @@ Instance::Instance(const VkApplicationInfo& app_info,
         }
     }
 
+    auto instance_extension_props = get_extension_properties();
+    for (auto& layer : layers) {
+        std::ranges::move(get_extension_properties(layer), std::back_inserter(instance_extension_props));
+    }
+    for (auto& extension : extensions) {
+        if (std::ranges::none_of(instance_extension_props,
+            [extension](auto& extension_prop) {
+                return strcmp(extension_prop.extensionName, extension) == 0; })) {
+            throw std::runtime_error(std::format("Required Vulkan extension is not supported: {}.", extension));
+        }
+    }
+
     const bool enable_debug_messenger = std::ranges::any_of(extensions, [](auto& extension) {
         return strcmp(extension, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
     });
 
     // A messenger chained here reports what vkCreateInstance and vkDestroyInstance find, before the
     // messenger object exists and after it is destroyed.
+    VkDebugUtilsMessengerCreateInfoEXT chained_messenger_create_info = dbg_messenger_create_info;
+    chained_messenger_create_info.pNext = next;
     const VkInstanceCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-        .pNext = enable_debug_messenger ? &dbg_messenger_create_info : nullptr,
+        .pNext = enable_debug_messenger ? &chained_messenger_create_info : next,
         .pApplicationInfo = &app_info,
         .enabledLayerCount = static_cast<uint32_t>(layers.size()),
         .ppEnabledLayerNames = layers.data(),
@@ -153,15 +160,15 @@ std::vector<PhysicalDevice> Instance::get_physical_devices() const {
     return physical_devices;
 }
 
-std::vector<VkExtensionProperties> Instance::get_extension_properties() {
+std::vector<VkExtensionProperties> Instance::get_extension_properties(const char* layer_name) {
     uint32_t count = 0;
-    VkResult result = vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    VkResult result = vkEnumerateInstanceExtensionProperties(layer_name, &count, nullptr);
     if (result != VK_SUCCESS) {
         throw std::runtime_error{ "Failed to query instance extention properties count." };
     }
 
     std::vector<VkExtensionProperties> props{ count };
-    result = vkEnumerateInstanceExtensionProperties(nullptr, &count, props.data());
+    result = vkEnumerateInstanceExtensionProperties(layer_name, &count, props.data());
     if (result != VK_SUCCESS) {
         throw std::runtime_error{ "Failed to enumerate instance extention properties." };
     }

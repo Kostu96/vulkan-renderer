@@ -42,19 +42,31 @@ std::vector<const char*> get_required_instance_extensions(bool enable_validation
     std::vector<const char*> extensions{ surface_extensions.begin(), surface_extensions.end() };
     if (enable_validation) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
     }
 
     return extensions;
 }
 
+constexpr const char* VALIDATION_LAYER_NAME = "VK_LAYER_KHRONOS_validation";
+
 std::vector<const char*> get_required_layers(bool enable_validation) {
     std::vector<const char*> layers;
     if (enable_validation) {
-        layers.push_back("VK_LAYER_KHRONOS_validation");
+        layers.push_back(VALIDATION_LAYER_NAME);
     }
 
     return layers;
 }
+
+// The validation layer leaves these checks off by default. Synchronization validation reports missing
+// or wrong barriers; best practices reports legal but slow or fragile API use. Vendor-specific best
+// practices stay off: their advice conflicts with deliberate choices such as D32 reverse-Z depth.
+constexpr VkBool32 LAYER_SETTING_ON = VK_TRUE;
+const std::array validation_layer_settings = {
+    VkLayerSettingEXT{ VALIDATION_LAYER_NAME, "validate_sync", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &LAYER_SETTING_ON },
+    VkLayerSettingEXT{ VALIDATION_LAYER_NAME, "validate_best_practices", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &LAYER_SETTING_ON }
+};
 
 vlk::Instance create_instance(const RendererDesc& desc) {
     VkResult result = volkInitialize();
@@ -71,9 +83,16 @@ vlk::Instance create_instance(const RendererDesc& desc) {
         .apiVersion = VULKAN_API_VERSION
     };
 
+    const VkLayerSettingsCreateInfoEXT layer_settings_info = {
+        .sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT,
+        .settingCount = static_cast<uint32_t>(validation_layer_settings.size()),
+        .pSettings = validation_layer_settings.data()
+    };
+
     return { app_info,
              get_required_instance_extensions(desc.enable_validation),
-             get_required_layers(desc.enable_validation) };
+             get_required_layers(desc.enable_validation),
+             desc.enable_validation ? &layer_settings_info : nullptr };
 }
 
 void transition_image_layout(VkCommandBuffer cmd_buffer,

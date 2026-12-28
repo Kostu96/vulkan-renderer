@@ -12,7 +12,7 @@ class Queue final {
 public:
     void submit(VkCommandBuffer cmd_buffer,
                 const Semaphore* wait_semaphore = nullptr,
-                VkPipelineStageFlags wait_stage = {},
+                VkPipelineStageFlags2 wait_stage = VK_PIPELINE_STAGE_2_NONE,
                 const Semaphore* signal_semaphore = nullptr,
                 const Fence* fence = nullptr) const;
 

@@ -139,6 +139,8 @@ set(SHADER_OUTPUT_DIR ${GENERATED_INCLUDE_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
 
 set(SHADER_FILES
+    ${SHADER_SOURCE_DIR}/bloom_downsample.slang
+    ${SHADER_SOURCE_DIR}/bloom_upsample.slang
     ${SHADER_SOURCE_DIR}/opaque.slang
     ${SHADER_SOURCE_DIR}/sky.slang
     ${SHADER_SOURCE_DIR}/tonemap.slang

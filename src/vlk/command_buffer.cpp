@@ -29,16 +29,15 @@ void CommandBuffer::end() const {
 
 void CommandBuffer::begin_rendering(VkExtent2D render_extent,
                                     VkImageView image_view,
-                                    std::optional<VkClearValue> clear_color,
+                                    VkAttachmentLoadOp load_op,
                                     VkImageView depth_image_view,
                                     VkClearValue clear_depth) const noexcept {
     const VkRenderingAttachmentInfo attachment_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView = image_view,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue = clear_color.value_or(VkClearValue{})
+        .loadOp = load_op,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE
     };
 
     const VkRenderingAttachmentInfo depth_attachment_info = {

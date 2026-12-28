@@ -20,6 +20,8 @@ struct GraphicsPipelineDesc {
     VkFormat depth_attachment_format = VK_FORMAT_UNDEFINED;
     VkCompareOp depth_compare_op = VK_COMPARE_OP_ALWAYS;
     bool depth_write = true;
+    // Blends the output over the attachment: rgb = src.rgb + dst.rgb * (1 - src.a).
+    bool premultiplied_alpha_blend = false;
 };
 
 class Pipeline final :

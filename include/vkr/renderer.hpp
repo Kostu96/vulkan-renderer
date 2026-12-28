@@ -46,6 +46,9 @@ struct Camera {
     float near_plane = 0.1f;
     // Scales scene radiance before tonemapping.
     float exposure = 1.0f;
+    // How far the image blends towards a wide blur of itself, so bright light glows into its
+    // surroundings, as glare in an eye or a lens. 0 is off; a few percent looks natural.
+    float bloom_strength = 0.0f;
 };
 
 struct DirectionalLight {

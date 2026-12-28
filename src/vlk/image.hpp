@@ -4,6 +4,8 @@
 #include "vlk/image_view.hpp"
 #include "vlk/vma.hpp"
 
+#include <vector>
+
 namespace vlk {
 
 class Device;
@@ -17,11 +19,12 @@ public:
           VkFormat format,
           VkExtent2D extent,
           VkImageUsageFlags usage,
-          VkImageAspectFlags aspect);
+          VkImageAspectFlags aspect,
+          uint32_t mip_levels = 1);
 
     Image(Image&& other) noexcept = default;
 
-    VkImageView get_view() const noexcept { return view_; }
+    VkImageView get_view(uint32_t mip_level = 0) const noexcept { return views_[mip_level]; }
 
     operator VkImage() const noexcept { return image_.handle; }
 private:
@@ -30,7 +33,8 @@ private:
         AllocatedImage(const MemoryAllocator& allocator,
                        VkFormat format,
                        VkExtent2D extent,
-                       VkImageUsageFlags usage);
+                       VkImageUsageFlags usage,
+                       uint32_t mip_levels);
 
         AllocatedImage(AllocatedImage&& other) noexcept;
 
@@ -42,7 +46,7 @@ private:
     };
 
     AllocatedImage image_;
-    ImageView view_;
+    std::vector<ImageView> views_;
 };
 
 }

@@ -11,14 +11,21 @@ Image::Image(const MemoryAllocator& allocator,
              VkFormat format,
              VkExtent2D extent,
              VkImageUsageFlags usage,
-             VkImageAspectFlags aspect) :
-    image_{ allocator, format, extent, usage },
-    view_{ device, image_.handle, format, aspect } {}
+             VkImageAspectFlags aspect,
+             uint32_t mip_levels) :
+    image_{ allocator, format, extent, usage, mip_levels }
+{
+    views_.reserve(mip_levels);
+    for (uint32_t mip_level = 0; mip_level < mip_levels; ++mip_level) {
+        views_.emplace_back(device, image_.handle, format, aspect, mip_level);
+    }
+}
 
 Image::AllocatedImage::AllocatedImage(const MemoryAllocator& allocator,
                                       VkFormat format,
                                       VkExtent2D extent,
-                                      VkImageUsageFlags usage) :
+                                      VkImageUsageFlags usage,
+                                      uint32_t mip_levels) :
     allocator{ allocator }
 {
     const VkImageCreateInfo image_create_info = {
@@ -26,7 +33,7 @@ Image::AllocatedImage::AllocatedImage(const MemoryAllocator& allocator,
         .imageType = VK_IMAGE_TYPE_2D,
         .format = format,
         .extent = { extent.width, extent.height, 1 },
-        .mipLevels = 1,
+        .mipLevels = mip_levels,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,

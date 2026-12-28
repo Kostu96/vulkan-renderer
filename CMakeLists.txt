@@ -25,7 +25,6 @@ if(NOT TARGET glm::glm)
     endblock()
 endif()
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 find_package(Vulkan REQUIRED)
 
 set(PUBLIC_HEADERS

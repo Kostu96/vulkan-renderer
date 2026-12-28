@@ -544,9 +544,11 @@ private:
     std::optional<vlk::Image> vk_depth_image_;
     std::optional<vlk::Image> vk_hdr_image_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
+    vlk::PipelineLayout vk_scene_pipeline_layout_;
     vlk::Pipeline vk_opaque_pipeline_;
     vlk::Pipeline vk_sky_pipeline_;
     vlk::DescriptorSetLayout vk_tonemap_desc_set_layout_;
+    vlk::PipelineLayout vk_tonemap_pipeline_layout_;
     vlk::Pipeline vk_tonemap_pipeline_;
     std::vector<GpuMesh> meshes_;
     vlk::Buffer vk_material_buffer_;
@@ -578,9 +580,11 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
+    vk_scene_pipeline_layout_{ vk_device_, vk_desc_set_layout_ },
     vk_opaque_pipeline_{ create_opaque_pipeline() },
     vk_sky_pipeline_{ create_sky_pipeline() },
     vk_tonemap_desc_set_layout_{ vk_device_, tonemap_desc_set_layout_bindings },
+    vk_tonemap_pipeline_layout_{ vk_device_, vk_tonemap_desc_set_layout_, std::span{ &tonemap_push_constant_range, 1 } },
     vk_tonemap_pipeline_{ create_tonemap_pipeline() },
     vk_material_buffer_{ vk_memory_allocator_,
                          MAX_MATERIALS * sizeof(GpuMaterial),
@@ -813,7 +817,7 @@ vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
     };
 
     return { vk_device_,
-             vk_desc_set_layout_,
+             vk_scene_pipeline_layout_,
              vlk::GraphicsPipelineDesc{
                  .stages = stages,
                  .vertex_bindings = { &vertex_binding_description, 1 },
@@ -833,7 +837,7 @@ vlk::Pipeline Renderer::Impl::create_sky_pipeline() const {
     const auto stages = make_shader_stages(shader_module, &specialization_info);
 
     return { vk_device_,
-             vk_desc_set_layout_,
+             vk_scene_pipeline_layout_,
              vlk::GraphicsPipelineDesc{
                  .stages = stages,
                  .cull_mode = VK_CULL_MODE_NONE,
@@ -849,12 +853,11 @@ vlk::Pipeline Renderer::Impl::create_tonemap_pipeline() const {
     const auto stages = make_shader_stages(shader_module);
 
     return { vk_device_,
-             vk_tonemap_desc_set_layout_,
+             vk_tonemap_pipeline_layout_,
              vlk::GraphicsPipelineDesc{
                  .stages = stages,
                  .cull_mode = VK_CULL_MODE_NONE,
-                 .color_attachment_format = vk_surface_format_.format,
-                 .push_constant_ranges = { &tonemap_push_constant_range, 1 }
+                 .color_attachment_format = vk_surface_format_.format
              } };
 }
 
@@ -1017,7 +1020,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
     cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), std::nullopt, vk_depth_image_->get_view(), clear_depth);
 
     cmd_buffer.bind_pipeline(vk_opaque_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
-    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_opaque_pipeline_.get_layout(), 0, 1, &desc_set, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_scene_pipeline_layout_, 0, 1, &desc_set, 0, nullptr);
 
     for (auto [draw_index, draw] : std::views::enumerate(frame.draws)) {
         const GpuMesh& mesh = meshes_[draw.mesh.index];
@@ -1030,8 +1033,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
         vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, static_cast<uint32_t>(draw_index));
     }
 
-    // Both pipeline layouts use the same descriptor set layout and no push constants, so they are
-    // compatible and the descriptor set bound above stays bound.
+    // The sky pipeline shares the opaque pipeline's layout, so the descriptor set bound above stays bound.
     cmd_buffer.bind_pipeline(vk_sky_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdDraw(cmd_buffer, 3, 1, 0, 0);
 
@@ -1060,9 +1062,9 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
     cmd_buffer.begin_rendering(frame_extent, image_view, std::nullopt);
 
     cmd_buffer.bind_pipeline(vk_tonemap_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
-    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_tonemap_pipeline_.get_layout(), 0, 1, &vk_tonemap_desc_set_, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_tonemap_pipeline_layout_, 0, 1, &vk_tonemap_desc_set_, 0, nullptr);
     const TonemapPushConstants tonemap_constants{ .exposure = frame.camera.exposure };
-    vkCmdPushConstants(cmd_buffer, vk_tonemap_pipeline_.get_layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tonemap_constants), &tonemap_constants);
+    vkCmdPushConstants(cmd_buffer, vk_tonemap_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tonemap_constants), &tonemap_constants);
     vkCmdDraw(cmd_buffer, 3, 1, 0, 0);
 
     cmd_buffer.end_rendering();

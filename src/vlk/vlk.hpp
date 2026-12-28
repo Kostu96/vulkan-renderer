@@ -12,6 +12,7 @@
 #include "vlk/memory_allocator.hpp"
 #include "vlk/physical_device.hpp"
 #include "vlk/pipeline.hpp"
+#include "vlk/pipeline_layout.hpp"
 #include "vlk/queue.hpp"
 #include "vlk/semaphore.hpp"
 #include "vlk/shader_module.hpp"

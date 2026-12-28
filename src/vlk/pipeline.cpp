@@ -1,13 +1,13 @@
 #include "vlk/pipeline.hpp"
 #include "vlk/device.hpp"
-#include "vlk/descriptor_set_layout.hpp"
+#include "vlk/pipeline_layout.hpp"
 
 #include <stdexcept>
 #include <vector>
 
 namespace vlk {
 
-Pipeline::Pipeline(const Device& device, const DescriptorSetLayout& desc_set_layout, const GraphicsPipelineDesc& desc) :
+Pipeline::Pipeline(const Device& device, const PipelineLayout& layout, const GraphicsPipelineDesc& desc) :
     device_{ device }
 {
     const VkPipelineRenderingCreateInfo rendering_create_info = {
@@ -85,18 +85,6 @@ Pipeline::Pipeline(const Device& device, const DescriptorSetLayout& desc_set_lay
         .pDynamicStates = dynamic_states.data()
     };
 
-    const VkPipelineLayoutCreateInfo layout_create_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1,
-        .pSetLayouts = desc_set_layout.ptr(),
-        .pushConstantRangeCount = static_cast<uint32_t>(desc.push_constant_ranges.size()),
-        .pPushConstantRanges = desc.push_constant_ranges.data()
-    };
-    VkResult result = vkCreatePipelineLayout(device, &layout_create_info, nullptr, &layout_);
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error{ "Failed to create Vulkan pipeline layout." };
-    }
-
     const VkGraphicsPipelineCreateInfo pipeline_create_info = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .pNext = &rendering_create_info,
@@ -110,16 +98,15 @@ Pipeline::Pipeline(const Device& device, const DescriptorSetLayout& desc_set_lay
         .pDepthStencilState = &depth_stencil_create_info,
         .pColorBlendState = &color_blend_create_info,
         .pDynamicState = &dynamic_state_create_info,
-        .layout = layout_
+        .layout = layout
     };
-    result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr, &handle_);
+    VkResult result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr, &handle_);
     if (result != VK_SUCCESS) {
         throw std::runtime_error{ "Failed to create Vulkan pipeline." };
     }
 }
 
 Pipeline::~Pipeline() {
-    vkDestroyPipelineLayout(device_, layout_, nullptr);
     vkDestroyPipeline(device_, handle_, nullptr);
 }
 

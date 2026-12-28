@@ -69,6 +69,8 @@ struct CelestialLight {
     // Added to the sky at the disk's edge, fading to 0 at glow_angular_radius from the disk's center.
     glm::vec3 glow_radiance{ 0.0f };
     float glow_angular_radius = glm::radians(10.0f);
+    // Whether objects block this light from the surfaces behind them.
+    bool casts_shadows = false;
 };
 
 // The sky blends from the horizon color to the zenith color with elevation; it lights the scene and

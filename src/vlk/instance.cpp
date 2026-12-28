@@ -2,20 +2,57 @@
 #include "vlk/physical_device.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <format>
 #include <print>
 #include <stdexcept>
+#include <string>
 #include <string.h>
+#include <string_view>
+#include <utility>
 
 namespace {
+
+std::string_view severity_name(VkDebugUtilsMessageSeverityFlagBitsEXT severity) {
+    switch (severity) {
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
+        return "Error";
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
+        return "Warning";
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT:
+        return "Info";
+    default:
+        return "Verbose";
+    }
+}
+
+std::string type_names(VkDebugUtilsMessageTypeFlagsEXT types) {
+    constexpr std::array<std::pair<VkDebugUtilsMessageTypeFlagBitsEXT, std::string_view>, 3> names = { {
+        { VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT, "General" },
+        { VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, "Validation" },
+        { VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT, "Performance" }
+    } };
+
+    std::string result;
+    for (const auto& [bit, name] : names) {
+        if (types & bit) {
+            if (!result.empty()) {
+                result += '+';
+            }
+            result += name;
+        }
+    }
+
+    return result;
+}
 
 VKAPI_ATTR VkBool32 VKAPI_CALL
 dbg_callback(VkDebugUtilsMessageSeverityFlagBitsEXT message_severity,
              VkDebugUtilsMessageTypeFlagsEXT message_type,
              const VkDebugUtilsMessengerCallbackDataEXT* callback_data,
              void* user_data) {
-    std::println(std::cerr, "Vulkan debug callback: {}.", callback_data->pMessage);
+    std::println(std::cerr, "[VKR][{} | {}]: {}", type_names(message_type), severity_name(message_severity), callback_data->pMessage);
     return VK_FALSE;
 }
 

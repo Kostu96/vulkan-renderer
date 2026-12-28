@@ -142,6 +142,7 @@ set(SHADER_FILES
     ${SHADER_SOURCE_DIR}/bloom_downsample.slang
     ${SHADER_SOURCE_DIR}/bloom_upsample.slang
     ${SHADER_SOURCE_DIR}/opaque.slang
+    ${SHADER_SOURCE_DIR}/shadow.slang
     ${SHADER_SOURCE_DIR}/sky.slang
     ${SHADER_SOURCE_DIR}/tonemap.slang
 )
@@ -162,7 +163,7 @@ foreach(SHADER ${SHADER_FILES})
             -target spirv
             -profile spirv_1_4
             -emit-spirv-directly
-            -fvk-use-entrypoint-name -entry vert_main -entry frag_main
+            -fvk-use-entrypoint-name
             -o ${SPIRV_FILE}
             -depfile ${DEPENDENCY_FILE}
         COMMAND ${CMAKE_COMMAND}

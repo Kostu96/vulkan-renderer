@@ -12,12 +12,21 @@ Image::Image(const MemoryAllocator& allocator,
              VkExtent2D extent,
              VkImageUsageFlags usage,
              VkImageAspectFlags aspect,
-             uint32_t mip_levels) :
-    image_{ allocator, format, extent, usage, mip_levels }
+             uint32_t mip_levels,
+             uint32_t array_layers,
+             VkImageViewType view_type) :
+    image_{ allocator, format, extent, usage, mip_levels, array_layers }
 {
     views_.reserve(mip_levels);
     for (uint32_t mip_level = 0; mip_level < mip_levels; ++mip_level) {
-        views_.emplace_back(device, image_.handle, format, aspect, mip_level);
+        views_.emplace_back(device, image_.handle, format, view_type, VkImageSubresourceRange{ aspect, mip_level, 1, 0, array_layers });
+    }
+
+    if (view_type == VK_IMAGE_VIEW_TYPE_2D_ARRAY) {
+        layer_views_.reserve(array_layers);
+        for (uint32_t layer = 0; layer < array_layers; ++layer) {
+            layer_views_.emplace_back(device, image_.handle, format, VK_IMAGE_VIEW_TYPE_2D, VkImageSubresourceRange{ aspect, 0, 1, layer, 1 });
+        }
     }
 }
 
@@ -25,7 +34,8 @@ Image::AllocatedImage::AllocatedImage(const MemoryAllocator& allocator,
                                       VkFormat format,
                                       VkExtent2D extent,
                                       VkImageUsageFlags usage,
-                                      uint32_t mip_levels) :
+                                      uint32_t mip_levels,
+                                      uint32_t array_layers) :
     allocator{ allocator }
 {
     const VkImageCreateInfo image_create_info = {
@@ -34,7 +44,7 @@ Image::AllocatedImage::AllocatedImage(const MemoryAllocator& allocator,
         .format = format,
         .extent = { extent.width, extent.height, 1 },
         .mipLevels = mip_levels,
-        .arrayLayers = 1,
+        .arrayLayers = array_layers,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = usage,

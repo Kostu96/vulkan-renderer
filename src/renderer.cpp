@@ -2,10 +2,13 @@
 #include "shaders/bloom_downsample.spv.hpp"
 #include "shaders/bloom_upsample.spv.hpp"
 #include "shaders/opaque.spv.hpp"
+#include "shaders/shadow.spv.hpp"
 #include "shaders/sky.spv.hpp"
 #include "shaders/tonemap.spv.hpp"
 #include "utils/non_copyable.hpp"
 #include "vlk/vlk.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -38,6 +41,15 @@ constexpr uint32_t INITIAL_DRAW_CAPACITY = 1024;
 // blur covers the same share of the screen at any resolution.
 constexpr uint32_t BLOOM_MIN_MIP_SIZE = 8;
 constexpr uint32_t MAX_BLOOM_MIP_LEVELS = 16;
+// Shadow map depth is linear in an orthographic projection, so 16 bits resolve about 1.5 cm over a
+// 1 km deep view.
+constexpr VkFormat SHADOW_MAP_FORMAT = VK_FORMAT_D16_UNORM;
+constexpr uint32_t SHADOW_MAP_RESOLUTION = 2048;
+constexpr float SHADOW_MAP_CLEAR_DEPTH = 1.0f;
+// Must match MAX_SHADOW_VIEWS in shaders/modules/frame_uniforms.slang.
+constexpr uint32_t MAX_SHADOW_VIEWS = 4;
+constexpr uint32_t SUN_CASCADE_COUNT = 1;
+constexpr float SUN_SHADOW_DISTANCE = 60.0f;
 
 const std::vector<const char*> required_device_extensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME
@@ -131,8 +143,14 @@ bool meets_requirements(const vlk::PhysicalDevice& physical_device) {
         });
     });
 
-    const VkFormatProperties depth_format_props = physical_device.get_format_properties(DEPTH_FORMAT);
-    return has_extensions && (depth_format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    const auto supports_format = [&physical_device](VkFormat format, VkFormatFeatureFlags features) {
+        return (physical_device.get_format_properties(format).optimalTilingFeatures & features) == features;
+    };
+
+    return has_extensions &&
+           physical_device.get_features().depthClamp &&
+           supports_format(DEPTH_FORMAT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
+           supports_format(SHADOW_MAP_FORMAT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
 }
 
 // Discrete GPUs are usually the fastest, CPU implementations the slowest.
@@ -186,13 +204,18 @@ vlk::Device create_device(const DeviceSelection& selection) {
         .pQueuePriorities = &queue_priority
     };
 
-    const VkPhysicalDeviceVulkan13Features vlk13_features = {
+    VkPhysicalDeviceVulkan13Features vlk13_features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         .synchronization2 = VK_TRUE,
         .dynamicRendering = VK_TRUE
     };
+    const VkPhysicalDeviceFeatures2 features = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+        .pNext = &vlk13_features,
+        .features = { .depthClamp = VK_TRUE }
+    };
 
-    return { selection.physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk13_features };
+    return { selection.physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &features };
 }
 
 // Omitted access masks mean no memory access needs to be made available or visible.
@@ -219,7 +242,7 @@ void transition_image_layout(VkCommandBuffer cmd_buffer, const ImageTransition& 
         .oldLayout = transition.old_layout,
         .newLayout = transition.new_layout,
         .image = transition.image,
-        .subresourceRange = { transition.aspect, transition.base_mip_level, transition.mip_level_count, 0, 1 }
+        .subresourceRange = { transition.aspect, transition.base_mip_level, transition.mip_level_count, 0, VK_REMAINING_ARRAY_LAYERS }
     };
     const VkDependencyInfo deps_info = {
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
@@ -346,6 +369,58 @@ glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
     return projection;
 }
 
+// The layers of the shadow map, each rendered from its own view.
+struct ShadowViews {
+    std::array<glm::mat4, MAX_SHADOW_VIEWS> view_projections{};
+    uint32_t count = 0;
+};
+
+// An orthographic view along the light that covers the bounding sphere of the camera frustum's slice
+// from the near plane to shadow_distance. The sphere's size depends only on the lens, not on where the
+// camera looks, and its center moves in whole shadow map texels, so a shadow's edge stays on the same
+// texels while the camera moves or turns.
+glm::mat4 fit_directional_shadow_view(const Camera& camera, VkExtent2D extent, glm::vec3 light_direction, float shadow_distance) {
+    const float near_distance = camera.near_plane;
+    const float far_distance = shadow_distance;
+    const float tan_half_fov = std::tan(camera.vertical_fov_radians * 0.5f);
+    const float aspect_ratio = static_cast<float>(extent.width) / static_cast<float>(extent.height);
+    // Squared tangent of the angle between the view axis and the frustum's corner edges.
+    const float corner_k = tan_half_fov * tan_half_fov * (1.0f + aspect_ratio * aspect_ratio);
+
+    // The point on the view axis as far from the near corners as from the far ones; a wide lens moves it
+    // beyond the far plane, where the far corners alone set the sphere.
+    const float center_distance = std::min(0.5f * (far_distance + near_distance) * (1.0f + corner_k), far_distance);
+    const float radius = std::sqrt((far_distance - center_distance) * (far_distance - center_distance) +
+                                   far_distance * far_distance * corner_k);
+
+    const glm::mat4 camera_to_world = glm::inverse(camera.view);
+    const glm::vec3 camera_forward = -glm::vec3{ camera_to_world[2] };
+    const glm::vec3 center = glm::vec3{ camera_to_world[3] } + camera_forward * center_distance;
+
+    const glm::vec3 up = std::abs(light_direction.z) < 0.99f ? glm::vec3{ 0.0f, 0.0f, 1.0f } : glm::vec3{ 0.0f, 1.0f, 0.0f };
+    const glm::mat4 light_rotation = glm::lookAt(glm::vec3{ 0.0f }, light_direction, up);
+
+    const float texel_size = 2.0f * radius / static_cast<float>(SHADOW_MAP_RESOLUTION);
+    glm::vec3 light_space_center = light_rotation * glm::vec4{ center, 1.0f };
+    light_space_center.x = std::floor(light_space_center.x / texel_size) * texel_size;
+    light_space_center.y = std::floor(light_space_center.y / texel_size) * texel_size;
+    const glm::mat4 light_view = glm::translate(glm::mat4{ 1.0f }, -light_space_center) * light_rotation;
+
+    // Depth 0 is the sphere's side towards the light. Casters between the light and the sphere would be
+    // clipped; the shadow pipeline clamps their depth to 0 instead, so they still cast shadows. Y is
+    // flipped like the camera's projection, so the same faces are front-facing.
+    glm::mat4 projection = glm::orthoRH_ZO(-radius, radius, -radius, radius, -radius, radius);
+    projection[1][1] = -projection[1][1];
+    return projection * light_view;
+}
+
+ShadowViews make_shadow_views(const FrameDesc& frame, VkExtent2D extent) {
+    ShadowViews views;
+    views.view_projections[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(frame.sun.light.direction), SUN_SHADOW_DISTANCE);
+    views.count = SUN_CASCADE_COUNT;
+    return views;
+}
+
 // Matches the std140 layout of FrameUniforms in the shader: each float3 starts on a 16-byte boundary.
 struct FrameUniforms {
     glm::mat4 view_projection;
@@ -363,6 +438,7 @@ struct FrameUniforms {
     alignas(16) glm::vec3 ambient_irradiance_up;
     alignas(16) glm::vec3 ambient_irradiance_side;
     alignas(16) glm::vec3 ambient_irradiance_down;
+    alignas(16) std::array<glm::mat4, MAX_SHADOW_VIEWS> shadow_view_projections;
 };
 
 // Must match sky_gradient() in shaders/modules/sky_lighting.slang.
@@ -416,7 +492,10 @@ glm::vec3 disk_radiance(const CelestialLight& light) {
     return light.light.color * light.light.intensity / solid_angle;
 }
 
-FrameUniforms make_frame_uniforms(const FrameDesc& frame, VkExtent2D extent, SkyGradientIntegrals sky_integrals) {
+FrameUniforms make_frame_uniforms(const FrameDesc& frame,
+                                  VkExtent2D extent,
+                                  SkyGradientIntegrals sky_integrals,
+                                  const ShadowViews& shadow_views) {
     constexpr float pi = std::numbers::pi_v<float>;
     const Sky& sky = frame.sky;
     const DirectionalLight& sun = frame.sun.light;
@@ -447,7 +526,8 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame, VkExtent2D extent, Sky
         .ground_radiance = ground_radiance,
         .ambient_irradiance_up = sky_irradiance_up,
         .ambient_irradiance_side = sky_irradiance_side + 0.5f * pi * ground_radiance,
-        .ambient_irradiance_down = pi * ground_radiance
+        .ambient_irradiance_down = pi * ground_radiance,
+        .shadow_view_projections = shadow_views.view_projections
     };
 }
 
@@ -546,6 +626,38 @@ const VkPushConstantRange bloom_push_constant_range = {
     .size = sizeof(BloomPushConstants)
 };
 
+struct ShadowPassPushConstants {
+    uint32_t shadow_view_index;
+};
+
+const VkPushConstantRange shadow_pass_push_constant_range = {
+    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+    .offset = 0,
+    .size = sizeof(ShadowPassPushConstants)
+};
+
+const VkVertexInputBindingDescription vertex_binding_description = {
+    .binding = 0,
+    .stride = sizeof(Vertex),
+    .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
+};
+
+// The shadow pass reads only the first: the position.
+const std::array vertex_attribute_descriptions = {
+    VkVertexInputAttributeDescription{
+        .location = 0,
+        .binding = 0,
+        .format = VK_FORMAT_R32G32B32_SFLOAT,
+        .offset = offsetof(Vertex, position)
+    },
+    VkVertexInputAttributeDescription{
+        .location = 1,
+        .binding = 0,
+        .format = VK_FORMAT_R32G32B32_SFLOAT,
+        .offset = offsetof(Vertex, normal)
+    }
+};
+
 // One bloom set per pass source: the HDR image, then each bloom mip.
 constexpr uint32_t MAX_BLOOM_DESCRIPTOR_SETS = MAX_BLOOM_MIP_LEVELS + 1;
 
@@ -625,6 +737,7 @@ private:
     bool recreate_swapchain();
     void create_render_targets();
     vlk::Pipeline create_opaque_pipeline() const;
+    vlk::Pipeline create_shadow_pipeline() const;
     vlk::Pipeline create_sky_pipeline() const;
     vlk::Pipeline create_tonemap_pipeline() const;
     vlk::Pipeline create_bloom_pipeline(std::span<const uint32_t> spirv, bool premultiplied_alpha_blend) const;
@@ -638,7 +751,13 @@ private:
                            VkImageView image_view,
                            VkDescriptorSet desc_set,
                            const FrameDesc& frame,
+                           uint32_t shadow_view_count,
                            const vlk::Buffer* readback_buffer);
+    void record_shadow_pass(const vlk::CommandBuffer& cmd_buffer,
+                            VkDescriptorSet desc_set,
+                            std::span<const Draw> draws,
+                            uint32_t shadow_view_count) const;
+    void record_draws(const vlk::CommandBuffer& cmd_buffer, std::span<const Draw> draws) const;
     void record_bloom(const vlk::CommandBuffer& cmd_buffer) const;
 
     VkExtent2D window_extent_;
@@ -660,9 +779,13 @@ private:
     uint32_t bloom_mip_levels_ = 0;
     std::optional<vlk::Image> vk_bloom_image_;
     vlk::Sampler vk_bloom_sampler_;
+    // Shared by the frames in flight; one layer per shadow view.
+    vlk::Image vk_shadow_map_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::PipelineLayout vk_scene_pipeline_layout_;
+    vlk::PipelineLayout vk_shadow_pipeline_layout_;
     vlk::Pipeline vk_opaque_pipeline_;
+    vlk::Pipeline vk_shadow_pipeline_;
     vlk::Pipeline vk_sky_pipeline_;
     vlk::DescriptorSetLayout vk_tonemap_desc_set_layout_;
     vlk::PipelineLayout vk_tonemap_pipeline_layout_;
@@ -703,9 +826,20 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
     vk_bloom_sampler_{ vk_device_, vlk::SamplerDesc{} },
+    vk_shadow_map_{ vk_memory_allocator_,
+                    vk_device_,
+                    SHADOW_MAP_FORMAT,
+                    { SHADOW_MAP_RESOLUTION, SHADOW_MAP_RESOLUTION },
+                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                    VK_IMAGE_ASPECT_DEPTH_BIT,
+                    1,
+                    SUN_CASCADE_COUNT,
+                    VK_IMAGE_VIEW_TYPE_2D_ARRAY },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
     vk_scene_pipeline_layout_{ vk_device_, vk_desc_set_layout_ },
+    vk_shadow_pipeline_layout_{ vk_device_, vk_desc_set_layout_, std::span{ &shadow_pass_push_constant_range, 1 } },
     vk_opaque_pipeline_{ create_opaque_pipeline() },
+    vk_shadow_pipeline_{ create_shadow_pipeline() },
     vk_sky_pipeline_{ create_sky_pipeline() },
     vk_tonemap_desc_set_layout_{ vk_device_, tonemap_desc_set_layout_bindings },
     vk_tonemap_pipeline_layout_{ vk_device_, vk_tonemap_desc_set_layout_, std::span{ &tonemap_push_constant_range, 1 } },
@@ -836,15 +970,18 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
                                 VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
     }
 
+    const ShadowViews shadow_views = make_shadow_views(frame, extent);
+
     const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index_];
     record_cmd_buffer(current_cmd_buffer,
                       next_image.image,
                       next_image.image_view,
                       vk_desc_sets_[frame_index_],
                       frame,
+                      shadow_views.count,
                       readback_buffer ? &*readback_buffer : nullptr);
 
-    const FrameUniforms uniforms = make_frame_uniforms(frame, extent, sky_gradient_integrals_);
+    const FrameUniforms uniforms = make_frame_uniforms(frame, extent, sky_gradient_integrals_, shadow_views);
     vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 
     vk_draw_fences_[frame_index_].reset();
@@ -934,27 +1071,6 @@ vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
     const VkSpecializationInfo specialization_info = specialization.info();
     const auto stages = make_shader_stages(shader_module, &specialization_info);
 
-    const VkVertexInputBindingDescription vertex_binding_description = {
-        .binding = 0,
-        .stride = sizeof(Vertex),
-        .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
-    };
-
-    std::array<VkVertexInputAttributeDescription, 2> vertex_attribute_descriptions = {
-        VkVertexInputAttributeDescription{
-            .location = 0,
-            .binding = 0,
-            .format = VK_FORMAT_R32G32B32_SFLOAT,
-            .offset = offsetof(Vertex, position)
-        },
-        VkVertexInputAttributeDescription{
-            .location = 1,
-            .binding = 0,
-            .format = VK_FORMAT_R32G32B32_SFLOAT,
-            .offset = offsetof(Vertex, normal)
-        }
-    };
-
     return { vk_device_,
              vk_scene_pipeline_layout_,
              vlk::GraphicsPipelineDesc{
@@ -964,6 +1080,27 @@ vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
                  .color_attachment_format = HDR_COLOR_FORMAT,
                  .depth_attachment_format = DEPTH_FORMAT,
                  .depth_compare_op = VK_COMPARE_OP_GREATER
+             } };
+}
+
+vlk::Pipeline Renderer::Impl::create_shadow_pipeline() const {
+    const vlk::ShaderModule shader_module{ vk_device_, shaders::shadow_spv };
+    const VkPipelineShaderStageCreateInfo vertex_stage = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = VK_SHADER_STAGE_VERTEX_BIT,
+        .module = shader_module,
+        .pName = "vert_main"
+    };
+
+    return { vk_device_,
+             vk_shadow_pipeline_layout_,
+             vlk::GraphicsPipelineDesc{
+                 .stages = { &vertex_stage, 1 },
+                 .vertex_bindings = { &vertex_binding_description, 1 },
+                 .vertex_attributes = { &vertex_attribute_descriptions[0], 1 },
+                 .depth_attachment_format = SHADOW_MAP_FORMAT,
+                 .depth_compare_op = VK_COMPARE_OP_LESS,
+                 .depth_clamp = true
              } };
 }
 
@@ -1170,10 +1307,13 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                                        VkImageView image_view,
                                        VkDescriptorSet desc_set,
                                        const FrameDesc& frame,
+                                       uint32_t shadow_view_count,
                                        const vlk::Buffer* readback_buffer) {
     const VkExtent2D frame_extent = vk_swapchain_.get_extent();
 
     cmd_buffer.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+
+    record_shadow_pass(cmd_buffer, desc_set, frame.draws, shadow_view_count);
 
     set_viewport_and_scissor(cmd_buffer, frame_extent);
 
@@ -1206,17 +1346,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     cmd_buffer.bind_pipeline(vk_opaque_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_scene_pipeline_layout_, 0, 1, &desc_set, 0, nullptr);
-
-    for (auto [draw_index, draw] : std::views::enumerate(frame.draws)) {
-        const GpuMesh& mesh = meshes_[draw.mesh.index];
-
-        const VkBuffer vertex_buffer = mesh.vertex_buffer;
-        const VkDeviceSize offset = 0;
-        vkCmdBindVertexBuffers(cmd_buffer, 0, 1, &vertex_buffer, &offset);
-        vkCmdBindIndexBuffer(cmd_buffer, mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
-
-        vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, static_cast<uint32_t>(draw_index));
-    }
+    record_draws(cmd_buffer, frame.draws);
 
     // The sky pipeline shares the opaque pipeline's layout, so the descriptor set bound above stays bound.
     cmd_buffer.bind_pipeline(vk_sky_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
@@ -1279,6 +1409,64 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
     }
 
     cmd_buffer.end();
+}
+
+// Renders the depth of each shadow view into its layer of the shadow map and leaves the map ready for
+// the scene pass to sample.
+void Renderer::Impl::record_shadow_pass(const vlk::CommandBuffer& cmd_buffer,
+                                        VkDescriptorSet desc_set,
+                                        std::span<const Draw> draws,
+                                        uint32_t shadow_view_count) const {
+    // The shadow map is shared by the frames in flight, so this also orders this frame's writes after
+    // the previous frame's reads.
+    transition_image_layout(cmd_buffer, {
+        .image = vk_shadow_map_,
+        .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .dst_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+    });
+
+    const VkExtent2D shadow_map_extent = { SHADOW_MAP_RESOLUTION, SHADOW_MAP_RESOLUTION };
+    set_viewport_and_scissor(cmd_buffer, shadow_map_extent);
+    cmd_buffer.bind_pipeline(vk_shadow_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
+    vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_shadow_pipeline_layout_, 0, 1, &desc_set, 0, nullptr);
+
+    const VkClearValue clear_depth = { .depthStencil = { SHADOW_MAP_CLEAR_DEPTH, 0 } };
+    for (uint32_t view_index = 0; view_index < shadow_view_count; ++view_index) {
+        cmd_buffer.begin_depth_only_rendering(shadow_map_extent, vk_shadow_map_.get_layer_view(view_index), clear_depth);
+        const ShadowPassPushConstants constants{ .shadow_view_index = view_index };
+        vkCmdPushConstants(cmd_buffer, vk_shadow_pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), &constants);
+        record_draws(cmd_buffer, draws);
+        cmd_buffer.end_rendering();
+    }
+
+    transition_image_layout(cmd_buffer, {
+        .image = vk_shadow_map_,
+        .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .new_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .src_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+    });
+}
+
+// Each draw's index is its firstInstance, which the vertex shaders use to find its DrawData.
+void Renderer::Impl::record_draws(const vlk::CommandBuffer& cmd_buffer, std::span<const Draw> draws) const {
+    for (auto [draw_index, draw] : std::views::enumerate(draws)) {
+        const GpuMesh& mesh = meshes_[draw.mesh.index];
+
+        const VkBuffer vertex_buffer = mesh.vertex_buffer;
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd_buffer, 0, 1, &vertex_buffer, &offset);
+        vkCmdBindIndexBuffer(cmd_buffer, mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
+
+        vkCmdDrawIndexed(cmd_buffer, mesh.index_count, 1, 0, 0, static_cast<uint32_t>(draw_index));
+    }
 }
 
 // Downsamples the HDR image into the bloom mips, then walks back up, blending each mip with the

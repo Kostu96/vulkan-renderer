@@ -60,6 +60,25 @@ void CommandBuffer::begin_rendering(VkExtent2D render_extent,
     vkCmdBeginRendering(handle_, &rendering_info);
 }
 
+void CommandBuffer::begin_depth_only_rendering(VkExtent2D render_extent, VkImageView depth_image_view, VkClearValue clear_depth) const noexcept {
+    const VkRenderingAttachmentInfo depth_attachment_info = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = depth_image_view,
+        .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue = clear_depth
+    };
+
+    const VkRenderingInfo rendering_info = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea = { .offset = { 0, 0 }, .extent = render_extent },
+        .layerCount = 1,
+        .pDepthAttachment = &depth_attachment_info
+    };
+    vkCmdBeginRendering(handle_, &rendering_info);
+}
+
 void CommandBuffer::end_rendering() const noexcept {
     vkCmdEndRendering(handle_);
 }

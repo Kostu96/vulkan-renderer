@@ -22,6 +22,9 @@ public:
                          VkImageView depth_image_view = VK_NULL_HANDLE,
                          VkClearValue clear_depth = {}) const noexcept;
 
+    // Clears the depth attachment and keeps what the pass renders, for a later pass to read.
+    void begin_depth_only_rendering(VkExtent2D render_extent, VkImageView depth_image_view, VkClearValue clear_depth) const noexcept;
+
     void end_rendering() const noexcept;
 
     void bind_pipeline(const Pipeline& pipeline, VkPipelineBindPoint bind_point) const noexcept;

@@ -9,16 +9,16 @@ namespace vlk {
 ImageView::ImageView(const Device& device,
                      VkImage image,
                      VkFormat format,
-                     VkImageAspectFlags aspect,
-                     uint32_t mip_level) :
+                     VkImageViewType view_type,
+                     const VkImageSubresourceRange& range) :
     device_{ device }
 {
     const VkImageViewCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .viewType = view_type,
         .format = format,
-        .subresourceRange = { aspect, mip_level, 1, 0, 1 }
+        .subresourceRange = range
     };
     VkResult result = vkCreateImageView(device_, &create_info, nullptr, &handle_);
     if (result != VK_SUCCESS) {

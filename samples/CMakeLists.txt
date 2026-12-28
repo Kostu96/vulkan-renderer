@@ -80,3 +80,5 @@ endfunction()
 # Frame n shows the orbiting cube at n - 1 degrees: in front of, beside and partly behind the spinning cube.
 add_sample(cube SOURCES cube/main.cpp TEST_FRAMES 46 136 256)
 add_sample(materials SOURCES materials/main.cpp)
+# Frame n shows the clock at 04:00 plus n - 1 minutes: night, twilight, sunrise, golden hour and noon.
+add_sample(sky SOURCES sky/main.cpp TEST_FRAMES 1 101 131 170 481)

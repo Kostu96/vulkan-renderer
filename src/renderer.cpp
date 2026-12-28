@@ -555,7 +555,7 @@ private:
     std::vector<std::optional<vlk::Buffer>> vk_draw_buffers_;
     std::vector<vlk::CommandBuffer> vk_cmd_buffers_;
     std::vector<vlk::Fence> vk_draw_fences_;
-    std::vector<vlk::Semaphore> vk_present_semaphores_;
+    std::vector<vlk::Semaphore> vk_image_acquired_semaphores_;
     vlk::DescriptorPool vk_descriptor_pool_;
     std::vector<VkDescriptorSet> vk_desc_sets_;
     VkDescriptorSet vk_tonemap_desc_set_;
@@ -596,7 +596,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
 
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
-    vk_present_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
+    vk_image_acquired_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_fences_.reserve(NUM_FRAMES_IN_FLIGHT);
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
         vk_uniform_buffers_.emplace_back(vk_memory_allocator_,
@@ -604,7 +604,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
                                          VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                          VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         vk_draw_buffers_.emplace_back(create_draw_buffer(INITIAL_DRAW_CAPACITY));
-        vk_present_semaphores_.emplace_back(vk_device_);
+        vk_image_acquired_semaphores_.emplace_back(vk_device_);
         vk_draw_fences_.emplace_back(vk_device_, true);
     }
 
@@ -688,7 +688,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
 
     upload_draw_data(frame.draws);
 
-    auto next_image = vk_swapchain_.acquire_next_image(vk_present_semaphores_[frame_index_]);
+    auto next_image = vk_swapchain_.acquire_next_image(vk_image_acquired_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
         swapchain_out_of_date_ = true;
         return false;
@@ -717,7 +717,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
     vk_draw_fences_[frame_index_].reset();
 
     vk_queue_.submit(current_cmd_buffer,
-                     &vk_present_semaphores_[frame_index_],
+                     &vk_image_acquired_semaphores_[frame_index_],
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      next_image.render_finished_semaphore,
                      &vk_draw_fences_[frame_index_]);

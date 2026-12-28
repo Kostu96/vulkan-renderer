@@ -32,10 +32,47 @@ StructuredBuffer<Material> materials;
 [[vk::binding(3, 0)]]
 Sampler2DArrayShadow shadow_map;
 
-// Each tap compares the 2x2 texels around it and blends the results by distance. Taps one texel apart
-// in a square of this radius overlap into a filter over (2 * radius + 2)^2 texels whose weights fall
-// off towards its edge, so shadow edges soften over a few texels instead of one.
-static const int SHADOW_FILTER_RADIUS = 1;
+// Percentage-closer filtering with a 5x5 texel tent, from 3x3 hardware comparisons that each blend 2x2
+// texels: the taps' offsets and weights depend on where the lookup lies within its texel, so the summed
+// weights per texel form 1-3-4-3-1 along each axis at a texel's center and change smoothly as the lookup
+// moves, without the texel grid showing through. Castano, "Shadow Mapping Summary - Part 1", 2013.
+struct TentTaps {
+    float3 offsets;
+    float3 weights;
+};
+
+// fraction is the lookup's position past the nearest texel corner, in [0, 1).
+TentTaps tent_taps(float fraction) {
+    TentTaps taps;
+    taps.weights = float3(4.0 - 3.0 * fraction, 7.0, 1.0 + 3.0 * fraction);
+    taps.offsets = float3((3.0 - 2.0 * fraction) / taps.weights.x - 2.0,
+                          (3.0 + fraction) / taps.weights.y,
+                          fraction / taps.weights.z + 2.0);
+    return taps;
+}
+
+float filter_shadow_map(float2 uv, float layer, float depth) {
+    float width;
+    float height;
+    float layers;
+    shadow_map.GetDimensions(width, height, layers);
+    const float2 size = float2(width, height);
+
+    const float2 texel_position = uv * size;
+    const float2 corner = floor(texel_position + 0.5);
+    const float2 fraction = texel_position + 0.5 - corner;
+    const TentTaps u = tent_taps(fraction.x);
+    const TentTaps v = tent_taps(fraction.y);
+
+    float visibility = 0.0;
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            const float2 tap_uv = (corner - 0.5 + float2(u.offsets[x], v.offsets[y])) / size;
+            visibility += u.weights[x] * v.weights[y] * shadow_map.SampleCmpLevelZero(float3(tap_uv, layer), depth);
+        }
+    }
+    return visibility / 144.0;
+}
 
 // The share of the sun's light that reaches the point, 1 outside the shadow map.
 float sun_visibility(float3 world_position, float3 normal, float n_dot_l) {
@@ -54,22 +91,7 @@ float sun_visibility(float3 world_position, float3 normal, float n_dot_l) {
         return 1.0;
     }
 
-    float width;
-    float height;
-    float layers;
-    shadow_map.GetDimensions(width, height, layers);
-    const float2 texel_size = 1.0 / float2(width, height);
-
-    float visibility = 0.0;
-    for (int y = -SHADOW_FILTER_RADIUS; y <= SHADOW_FILTER_RADIUS; ++y) {
-        for (int x = -SHADOW_FILTER_RADIUS; x <= SHADOW_FILTER_RADIUS; ++x) {
-            const float2 tap_uv = uv + float2(x, y) * texel_size;
-            visibility += shadow_map.SampleCmpLevelZero(float3(tap_uv, 0.0), shadow_position.z);
-        }
-    }
-
-    const int taps_per_side = 2 * SHADOW_FILTER_RADIUS + 1;
-    return visibility / float(taps_per_side * taps_per_side);
+    return filter_shadow_map(uv, 0.0, shadow_position.z);
 }
 
 // Transforms by the cofactor matrix: the inverse transpose of the model's 3x3 part scaled by its

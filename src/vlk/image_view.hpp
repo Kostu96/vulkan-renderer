@@ -13,7 +13,8 @@ public:
     ImageView(const Device& device,
               VkImage image,
               VkFormat format,
-              VkImageAspectFlags aspect);
+              VkImageAspectFlags aspect,
+              uint32_t mip_level = 0);
 
     ImageView(ImageView&& other) noexcept;
 

@@ -14,6 +14,7 @@
 #include "vlk/pipeline.hpp"
 #include "vlk/pipeline_layout.hpp"
 #include "vlk/queue.hpp"
+#include "vlk/sampler.hpp"
 #include "vlk/semaphore.hpp"
 #include "vlk/shader_module.hpp"
 #include "vlk/surface.hpp"

@@ -64,6 +64,8 @@ set(PRIVATE_SOURCES
     src/vlk/pipeline_layout.hpp
     src/vlk/queue.cpp
     src/vlk/queue.hpp
+    src/vlk/sampler.cpp
+    src/vlk/sampler.hpp
     src/vlk/semaphore.cpp
     src/vlk/semaphore.hpp
     src/vlk/shader_module.cpp

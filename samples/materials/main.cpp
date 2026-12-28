@@ -24,7 +24,7 @@ constexpr std::array material_rows = {
     MaterialRow{ .base_color = { 0.56f, 0.57f, 0.58f }, .metallic = 1.0f }
 };
 
-constexpr int roughness_steps = 6;
+constexpr int roughness_steps = 8;
 constexpr float sphere_radius = 0.45f;
 constexpr float sphere_spacing = 1.1f;
 
@@ -78,7 +78,7 @@ public:
     vkr::FrameDesc build_frame(float) override {
         return {
             .camera = {
-                .view = glm::lookAt(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(glm::vec3(0.0f, -13.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
                 .vertical_fov_radians = glm::radians(30.0f),
                 .near_plane = 0.1f
             },

@@ -20,6 +20,8 @@ endif()
 add_library(samples-common STATIC
     common/image_file.cpp
     common/image_file.hpp
+    common/meshes.cpp
+    common/meshes.hpp
     common/sample.hpp
     common/sample_main.cpp
     common/sdl_window.cpp

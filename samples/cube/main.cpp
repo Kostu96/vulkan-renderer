@@ -1,67 +1,17 @@
+#include "meshes.hpp"
 #include "sample.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
-#include <algorithm>
 #include <array>
 #include <memory>
 
 namespace {
 
-constexpr glm::vec3 pos_x{  1.0f,  0.0f,  0.0f };
-constexpr glm::vec3 neg_x{ -1.0f,  0.0f,  0.0f };
-constexpr glm::vec3 pos_y{  0.0f,  1.0f,  0.0f };
-constexpr glm::vec3 neg_y{  0.0f, -1.0f,  0.0f };
-constexpr glm::vec3 pos_z{  0.0f,  0.0f,  1.0f };
-constexpr glm::vec3 neg_z{  0.0f,  0.0f, -1.0f };
-
-// Each face is wound counter-clockwise when seen from outside the cube.
-constexpr std::array<vkr::Vertex, 24> cube_vertices = {
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, pos_x },
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_x },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_x },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_x },
-
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_x },
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_x },
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_x },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, neg_x },
-
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, pos_y },
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, pos_y },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_y },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_y },
-
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_y },
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_y },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, neg_y },
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, neg_y },
-
-    vkr::Vertex{ { -0.5f, -0.5f,  0.5f }, pos_z },
-    vkr::Vertex{ {  0.5f, -0.5f,  0.5f }, pos_z },
-    vkr::Vertex{ {  0.5f,  0.5f,  0.5f }, pos_z },
-    vkr::Vertex{ { -0.5f,  0.5f,  0.5f }, pos_z },
-
-    vkr::Vertex{ { -0.5f,  0.5f, -0.5f }, neg_z },
-    vkr::Vertex{ {  0.5f,  0.5f, -0.5f }, neg_z },
-    vkr::Vertex{ {  0.5f, -0.5f, -0.5f }, neg_z },
-    vkr::Vertex{ { -0.5f, -0.5f, -0.5f }, neg_z }
-};
-
-constexpr std::array<std::uint32_t, 36> cube_indices = [] {
-    std::array<std::uint32_t, 36> indices{};
-    for (std::uint32_t face = 0; face < 6; ++face) {
-        const std::uint32_t base = face * 4;
-        const std::array<std::uint32_t, 6> quad = { base, base + 1, base + 2, base + 2, base + 3, base };
-        std::ranges::copy(quad, indices.begin() + face * 6);
-    }
-    return indices;
-}();
-
 class CubeSample final : public samples::Sample {
 public:
     explicit CubeSample(vkr::Renderer& renderer) :
-        cube_{ renderer.create_mesh(cube_vertices, cube_indices) },
+        cube_{ samples::create_cube_mesh(renderer) },
         orange_paint_{ renderer.create_material({ .base_color = { 0.9f, 0.3f, 0.05f }, .roughness = 0.3f }) },
         steel_{ renderer.create_material({ .base_color = { 0.56f, 0.57f, 0.58f }, .roughness = 0.35f, .metallic = 1.0f }) } {}
 

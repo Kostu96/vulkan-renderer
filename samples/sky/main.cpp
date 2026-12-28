@@ -85,18 +85,6 @@ SkyKey sky_key_for_elevation(float elevation_degrees) {
 constexpr glm::vec3 ground_albedo{ 0.20f, 0.21f, 0.14f };
 constexpr float ground_half_size = 10000.0f;
 
-vkr::MeshHandle create_ground_mesh(vkr::Renderer& renderer) {
-    constexpr glm::vec3 up{ 0.0f, 0.0f, 1.0f };
-    constexpr std::array vertices = {
-        vkr::Vertex{ { -ground_half_size, -ground_half_size, 0.0f }, up },
-        vkr::Vertex{ {  ground_half_size, -ground_half_size, 0.0f }, up },
-        vkr::Vertex{ {  ground_half_size,  ground_half_size, 0.0f }, up },
-        vkr::Vertex{ { -ground_half_size,  ground_half_size, 0.0f }, up }
-    };
-    constexpr std::array<std::uint32_t, 6> indices = { 0, 1, 2, 2, 3, 0 };
-    return renderer.create_mesh(vertices, indices);
-}
-
 glm::mat4 placed(glm::vec3 position, glm::vec3 scale, float z_rotation_degrees = 0.0f) {
     const glm::mat4 translated = glm::translate(glm::mat4(1.0f), position);
     const glm::mat4 rotated = glm::rotate(translated, glm::radians(z_rotation_degrees), glm::vec3(0.0f, 0.0f, 1.0f));
@@ -112,7 +100,7 @@ const glm::mat4 layout_to_world = glm::rotate(glm::mat4(1.0f), glm::radians(-vie
 class SkySample final : public samples::Sample {
 public:
     explicit SkySample(vkr::Renderer& renderer) {
-        const vkr::MeshHandle ground = create_ground_mesh(renderer);
+        const vkr::MeshHandle ground = samples::create_ground_mesh(renderer, ground_half_size);
         const vkr::MeshHandle cube = samples::create_cube_mesh(renderer);
         const vkr::MeshHandle sphere = samples::create_sphere_mesh(renderer, 1.0f, 48, 96);
 

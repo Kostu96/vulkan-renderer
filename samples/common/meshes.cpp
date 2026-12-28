@@ -67,6 +67,17 @@ vkr::MeshHandle create_cube_mesh(vkr::Renderer& renderer) {
     return renderer.create_mesh(cube_vertices, cube_indices);
 }
 
+vkr::MeshHandle create_ground_mesh(vkr::Renderer& renderer, float half_size) {
+    const std::array vertices = {
+        vkr::Vertex{ { -half_size, -half_size, 0.0f }, pos_z },
+        vkr::Vertex{ {  half_size, -half_size, 0.0f }, pos_z },
+        vkr::Vertex{ {  half_size,  half_size, 0.0f }, pos_z },
+        vkr::Vertex{ { -half_size,  half_size, 0.0f }, pos_z }
+    };
+    constexpr std::array<std::uint32_t, 6> indices = { 0, 1, 2, 2, 3, 0 };
+    return renderer.create_mesh(vertices, indices);
+}
+
 vkr::MeshHandle create_sphere_mesh(vkr::Renderer& renderer, float radius, std::uint32_t rings, std::uint32_t segments) {
     std::vector<vkr::Vertex> vertices;
     for (std::uint32_t ring = 0; ring <= rings; ++ring) {

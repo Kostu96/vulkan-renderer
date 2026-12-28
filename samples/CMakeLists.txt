@@ -50,9 +50,10 @@ set(VULKAN_MESSAGE_FAILURE_REGEX "\\[VKR\\]\\[[A-Za-z+]*(Validation|Performance)
 add_custom_target(update-references)
 set_target_properties(update-references PROPERTIES FOLDER samples)
 
-# add_sample(<name> SOURCES <file>... [TEST_FRAMES <n>...]) adds one test per frame count, 60 by default.
+# add_sample(<name> SOURCES <file>... [TEST_FRAMES <n>...] [NO_TESTS]) adds one test per frame count, 60
+# by default. NO_TESTS builds the sample without tests, for scenes whose look is not settled yet.
 function(add_sample name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;TEST_FRAMES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "NO_TESTS" "" "SOURCES;TEST_FRAMES")
     if(NOT arg_TEST_FRAMES)
         set(arg_TEST_FRAMES 60)
     endif()
@@ -64,6 +65,9 @@ function(add_sample name)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${name}> $<TARGET_FILE_DIR:${name}>
         COMMAND_EXPAND_LISTS
     )
+    if(arg_NO_TESTS)
+        return()
+    endif()
 
     set(update_commands "")
     foreach(frames IN LISTS arg_TEST_FRAMES)
@@ -90,3 +94,4 @@ add_sample(cube SOURCES cube/main.cpp TEST_FRAMES 46 136 256)
 add_sample(materials SOURCES materials/main.cpp)
 # Frame n shows the clock at 04:00 plus n - 1 minutes: night, twilight, sunrise, golden hour and noon.
 add_sample(sky SOURCES sky/main.cpp TEST_FRAMES 1 101 131 170 481)
+add_sample(shadows SOURCES shadows/main.cpp NO_TESTS)

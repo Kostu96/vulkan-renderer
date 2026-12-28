@@ -173,7 +173,7 @@ DeviceSelection select_device(const vlk::Instance& instance, VkSurfaceKHR surfac
 
 vlk::Device create_device(const DeviceSelection& selection) {
     const float queue_priority = 1.0f;
-    VkDeviceQueueCreateInfo queue_create_info = {
+    const VkDeviceQueueCreateInfo queue_create_info = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = selection.queue_family_index,
         .queueCount = 1,

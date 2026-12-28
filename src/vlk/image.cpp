@@ -36,8 +36,7 @@ Image::AllocatedImage::AllocatedImage(const MemoryAllocator& allocator,
     };
     const VmaAllocationCreateInfo alloc_create_info = {
         .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO,
-        .priority = 1.0f
+        .usage = VMA_MEMORY_USAGE_AUTO
     };
     VkResult result = vmaCreateImage(allocator, &image_create_info, &alloc_create_info, &handle, &allocation, nullptr);
     if (result != VK_SUCCESS) {

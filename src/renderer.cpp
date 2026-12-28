@@ -189,29 +189,35 @@ vlk::Device create_device(const DeviceSelection& selection) {
     return { selection.physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk13_features };
 }
 
-void transition_image_layout(VkCommandBuffer cmd_buffer,
-                             VkImage image,
-                             VkImageLayout old_layout,
-                             VkImageLayout new_layout,
-                             VkAccessFlags2 src_access,
-                             VkAccessFlags2 dst_access,
-                             VkPipelineStageFlags2 src_stage,
-                             VkPipelineStageFlags2 dst_stage,
-                             VkImageAspectFlags aspect) {
-    VkImageMemoryBarrier2 barrier = {};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    barrier.srcStageMask = src_stage;
-    barrier.srcAccessMask = src_access;
-    barrier.dstStageMask = dst_stage;
-    barrier.dstAccessMask = dst_access;
-    barrier.oldLayout = old_layout;
-    barrier.newLayout = new_layout;
-    barrier.image = image;
-    barrier.subresourceRange = { aspect, 0, 1, 0, 1 };
-    VkDependencyInfo deps_info = {};
-    deps_info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    deps_info.imageMemoryBarrierCount = 1;
-    deps_info.pImageMemoryBarriers = &barrier;
+// Omitted access masks mean no memory access needs to be made available or visible.
+struct ImageTransition {
+    VkImage image;
+    VkImageAspectFlags aspect;
+    VkImageLayout old_layout;
+    VkImageLayout new_layout;
+    VkPipelineStageFlags2 src_stage;
+    VkAccessFlags2 src_access;
+    VkPipelineStageFlags2 dst_stage;
+    VkAccessFlags2 dst_access;
+};
+
+void transition_image_layout(VkCommandBuffer cmd_buffer, const ImageTransition& transition) {
+    const VkImageMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = transition.src_stage,
+        .srcAccessMask = transition.src_access,
+        .dstStageMask = transition.dst_stage,
+        .dstAccessMask = transition.dst_access,
+        .oldLayout = transition.old_layout,
+        .newLayout = transition.new_layout,
+        .image = transition.image,
+        .subresourceRange = { transition.aspect, 0, 1, 0, 1 }
+    };
+    const VkDependencyInfo deps_info = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &barrier
+    };
     vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
 }
 
@@ -220,15 +226,16 @@ constexpr VkDeviceSize CAPTURE_BYTES_PER_PIXEL = 4;
 // Copies a rendered swapchain image into buffer and leaves the image in TRANSFER_SRC_OPTIMAL. The
 // host may read the buffer once the submission's fence has signaled.
 void record_image_readback(VkCommandBuffer cmd_buffer, VkImage image, VkExtent2D extent, VkBuffer buffer) {
-    transition_image_layout(cmd_buffer,
-                            image,
-                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                            VK_ACCESS_2_TRANSFER_READ_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                            VK_PIPELINE_STAGE_2_COPY_BIT,
-                            VK_IMAGE_ASPECT_COLOR_BIT);
+    transition_image_layout(cmd_buffer, {
+        .image = image,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .new_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .dst_access = VK_ACCESS_2_TRANSFER_READ_BIT
+    });
 
     const VkBufferImageCopy region = {
         .bufferOffset = 0,
@@ -995,25 +1002,26 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     // The HDR and depth images are shared by all frames in flight, so these barriers also order this
     // frame's writes after the previous frame's use: the tonemap pass reading HDR, the depth test.
-    transition_image_layout(cmd_buffer,
-                            *vk_hdr_image_,
-                            VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                            {},
-                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                            VK_IMAGE_ASPECT_COLOR_BIT);
+    transition_image_layout(cmd_buffer, {
+        .image = *vk_hdr_image_,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+    });
 
-    transition_image_layout(cmd_buffer,
-                            *vk_depth_image_,
-                            VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                            VK_IMAGE_ASPECT_DEPTH_BIT);
+    transition_image_layout(cmd_buffer, {
+        .image = *vk_depth_image_,
+        .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .src_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .dst_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+    });
 
     // The HDR image needs no clear: every pixel is written either by an opaque draw or by the sky.
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
@@ -1039,25 +1047,26 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     cmd_buffer.end_rendering();
 
-    transition_image_layout(cmd_buffer,
-                            *vk_hdr_image_,
-                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                            VK_IMAGE_ASPECT_COLOR_BIT);
+    transition_image_layout(cmd_buffer, {
+        .image = *vk_hdr_image_,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .new_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+    });
 
-    transition_image_layout(cmd_buffer,
-                            image,
-                            VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                            {},
-                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                            VK_IMAGE_ASPECT_COLOR_BIT);
+    transition_image_layout(cmd_buffer, {
+        .image = image,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+    });
 
     cmd_buffer.begin_rendering(frame_extent, image_view, std::nullopt);
 
@@ -1071,26 +1080,25 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     if (readback_buffer) {
         record_image_readback(cmd_buffer, image, frame_extent, *readback_buffer);
-        transition_image_layout(cmd_buffer,
-                                image,
-                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                                {},
-                                {},
-                                VK_PIPELINE_STAGE_2_COPY_BIT,
-                                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-                                VK_IMAGE_ASPECT_COLOR_BIT);
+        transition_image_layout(cmd_buffer, {
+            .image = image,
+            .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+            .old_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .src_stage = VK_PIPELINE_STAGE_2_COPY_BIT,
+            .dst_stage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
+        });
     }
     else {
-        transition_image_layout(cmd_buffer,
-                                image,
-                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                                {},
-                                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-                                VK_IMAGE_ASPECT_COLOR_BIT);
+        transition_image_layout(cmd_buffer, {
+            .image = image,
+            .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+            .old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .src_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .dst_stage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
+        });
     }
 
     cmd_buffer.end();

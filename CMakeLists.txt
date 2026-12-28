@@ -61,6 +61,8 @@ set(PRIVATE_SOURCES
     src/vlk/physical_device.hpp
     src/vlk/pipeline.cpp
     src/vlk/pipeline.hpp
+    src/vlk/pipeline_layout.cpp
+    src/vlk/pipeline_layout.hpp
     src/vlk/queue.cpp
     src/vlk/queue.hpp
     src/vlk/semaphore.cpp

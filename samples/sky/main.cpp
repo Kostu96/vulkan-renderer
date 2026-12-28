@@ -20,6 +20,9 @@ constexpr float hours_per_day = 24.0f;
 // at 90 degrees minus the latitude and sets in the west at 18:00.
 constexpr float latitude_degrees = 35.0f;
 
+// Twice the real sun's size, for a stylized look.
+const float sun_angular_radius = glm::radians(0.5f);
+
 glm::vec3 direction_to_sun(float hour) {
     const float hour_angle = (hour - 12.0f) / hours_per_day * glm::two_pi<float>();
     const float latitude = glm::radians(latitude_degrees);
@@ -142,7 +145,7 @@ public:
                 .near_plane = 0.1f,
                 .exposure = std::exp2(key.exposure_stops)
             },
-            .sun = { .direction = -to_sun, .color = key.sun_color, .intensity = key.sun_intensity },
+            .sun = { .light = { .direction = -to_sun, .color = key.sun_color, .intensity = key.sun_intensity }, .angular_radius = sun_angular_radius },
             .sky = { .zenith_radiance = key.zenith_radiance, .horizon_radiance = key.horizon_radiance, .ground_albedo = ground_albedo },
             .draws = draws_
         };

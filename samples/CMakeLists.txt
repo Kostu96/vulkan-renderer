@@ -1,20 +1,23 @@
 include(FetchContent)
 
 if(NOT TARGET SDL3::SDL3)
-    set(SDL_SHARED ON)
-    set(SDL_STATIC OFF)
-    # The samples use SDL only for windows and events; the renderer creates its own Vulkan surface.
-    foreach(unused AUDIO GPU RENDER CAMERA JOYSTICK HAPTIC HIDAPI POWER SENSOR DIALOG TRAY OPENGL OPENGLES VULKAN TEST_LIBRARY)
-        set(SDL_${unused} OFF)
-    endforeach()
-    FetchContent_Declare(
-        SDL3
-        EXCLUDE_FROM_ALL
-        GIT_REPOSITORY "https://github.com/libsdl-org/SDL.git"
-        GIT_TAG "release-3.4.22"
-        FIND_PACKAGE_ARGS 3.4.0
-    )
-    FetchContent_MakeAvailable(SDL3)
+    block()
+        set(CMAKE_FOLDER third_party)
+        set(SDL_SHARED ON)
+        set(SDL_STATIC OFF)
+        # The samples use SDL only for windows and events; the renderer creates its own Vulkan surface.
+        foreach(unused AUDIO GPU RENDER CAMERA JOYSTICK HAPTIC HIDAPI POWER SENSOR DIALOG TRAY OPENGL OPENGLES VULKAN TEST_LIBRARY)
+            set(SDL_${unused} OFF)
+        endforeach()
+        FetchContent_Declare(
+            SDL3
+            EXCLUDE_FROM_ALL
+            GIT_REPOSITORY "https://github.com/libsdl-org/SDL.git"
+            GIT_TAG "release-3.4.22"
+            FIND_PACKAGE_ARGS 3.4.0
+        )
+        FetchContent_MakeAvailable(SDL3)
+    endblock()
 endif()
 
 add_library(samples-common STATIC

@@ -949,7 +949,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                                        const vlk::Buffer* readback_buffer) {
     const VkExtent2D frame_extent = vk_swapchain_.get_extent();
 
-    cmd_buffer.begin();
+    cmd_buffer.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
     VkViewport viewport = { 0.0f, 0.0f, static_cast<float>(frame_extent.width), static_cast<float>(frame_extent.height), 0.0f, 1.0f };
     vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);

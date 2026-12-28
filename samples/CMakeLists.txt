@@ -37,7 +37,8 @@ target_link_libraries(samples-common PUBLIC
 set_target_properties(samples-common PROPERTIES FOLDER samples)
 
 # A sample's test <name>-<n> renders n frames in a window this size and compares the last one with
-# <name>/reference-<n>.png. The update-references target rewrites those images.
+# <name>/reference-<n>.png. The update-<name>-references target rewrites one sample's images,
+# update-references all of them.
 set(SAMPLE_CAPTURE_SIZE --width 1200 --height 900)
 add_custom_target(update-references)
 set_target_properties(update-references PROPERTIES FOLDER samples)
@@ -57,6 +58,7 @@ function(add_sample name)
         COMMAND_EXPAND_LISTS
     )
 
+    set(update_commands "")
     foreach(frames IN LISTS arg_TEST_FRAMES)
         set(test ${name}-${frames})
         set(capture_args ${SAMPLE_CAPTURE_SIZE} --frames ${frames})
@@ -68,13 +70,12 @@ function(add_sample name)
         )
         set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan debug callback")
 
-        add_custom_target(update-${test}-reference
-            COMMAND ${name} ${capture_args} --screenshot ${reference}
-            VERBATIM
-        )
-        set_target_properties(update-${test}-reference PROPERTIES FOLDER samples)
-        add_dependencies(update-references update-${test}-reference)
+        list(APPEND update_commands COMMAND ${name} ${capture_args} --screenshot ${reference})
     endforeach()
+
+    add_custom_target(update-${name}-references ${update_commands} VERBATIM)
+    set_target_properties(update-${name}-references PROPERTIES FOLDER samples)
+    add_dependencies(update-references update-${name}-references)
 endfunction()
 
 # Frame n shows the orbiting cube at n - 1 degrees: in front of, beside and partly behind the spinning cube.

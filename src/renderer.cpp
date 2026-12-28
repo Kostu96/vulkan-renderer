@@ -718,7 +718,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
 
     vk_queue_.submit(current_cmd_buffer,
                      &vk_present_semaphores_[frame_index_],
-                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      next_image.render_finished_semaphore,
                      &vk_draw_fences_[frame_index_]);
 

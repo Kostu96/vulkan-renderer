@@ -10,20 +10,34 @@ namespace vlk {
 
 void Queue::submit(VkCommandBuffer cmd_buffer,
                    const Semaphore* wait_semaphore,
-                   VkPipelineStageFlags wait_stage,
+                   VkPipelineStageFlags2 wait_stage,
                    const Semaphore* signal_semaphore,
                    const Fence* fence) const {
-    const VkSubmitInfo info = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .waitSemaphoreCount = wait_semaphore != nullptr ? 1u : 0u,
-        .pWaitSemaphores = wait_semaphore != nullptr ? wait_semaphore->ptr() : nullptr,
-        .pWaitDstStageMask = wait_semaphore != nullptr ? &wait_stage : nullptr,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &cmd_buffer,
-        .signalSemaphoreCount = signal_semaphore != nullptr ? 1u : 0u,
-        .pSignalSemaphores = signal_semaphore != nullptr ? signal_semaphore->ptr() : nullptr,
+    const VkSemaphoreSubmitInfo wait_info = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .semaphore = wait_semaphore != nullptr ? *wait_semaphore : VK_NULL_HANDLE,
+        .stageMask = wait_stage
     };
-    VkResult result = vkQueueSubmit(handle_, 1, &info, fence != nullptr ? *fence : VK_NULL_HANDLE);
+    const VkCommandBufferSubmitInfo cmd_buffer_info = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+        .commandBuffer = cmd_buffer
+    };
+    // Signals once all commands have finished, as vkQueueSubmit does.
+    const VkSemaphoreSubmitInfo signal_info = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .semaphore = signal_semaphore != nullptr ? *signal_semaphore : VK_NULL_HANDLE,
+        .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+    };
+    const VkSubmitInfo2 info = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+        .waitSemaphoreInfoCount = wait_semaphore != nullptr ? 1u : 0u,
+        .pWaitSemaphoreInfos = &wait_info,
+        .commandBufferInfoCount = 1,
+        .pCommandBufferInfos = &cmd_buffer_info,
+        .signalSemaphoreInfoCount = signal_semaphore != nullptr ? 1u : 0u,
+        .pSignalSemaphoreInfos = &signal_info
+    };
+    VkResult result = vkQueueSubmit2(handle_, 1, &info, fence != nullptr ? *fence : VK_NULL_HANDLE);
     if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to submit to a queue.");
     }

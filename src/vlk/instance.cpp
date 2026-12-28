@@ -56,6 +56,18 @@ dbg_callback(VkDebugUtilsMessageSeverityFlagBitsEXT message_severity,
     return VK_FALSE;
 }
 
+const VkDebugUtilsMessengerCreateInfoEXT dbg_messenger_create_info = {
+    .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+    .messageSeverity =
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+    .messageType =
+        VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+    .pfnUserCallback = dbg_callback
+};
+
 }
 
 namespace vlk {
@@ -81,8 +93,15 @@ Instance::Instance(const VkApplicationInfo& app_info,
         }
     }
 
+    const bool enable_debug_messenger = std::ranges::any_of(extensions, [](auto& extension) {
+        return strcmp(extension, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
+    });
+
+    // A messenger chained here reports what vkCreateInstance and vkDestroyInstance find, before the
+    // messenger object exists and after it is destroyed.
     const VkInstanceCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pNext = enable_debug_messenger ? &dbg_messenger_create_info : nullptr,
         .pApplicationInfo = &app_info,
         .enabledLayerCount = static_cast<uint32_t>(layers.size()),
         .ppEnabledLayerNames = layers.data(),
@@ -96,19 +115,7 @@ Instance::Instance(const VkApplicationInfo& app_info,
     
     volkLoadInstanceOnly(handle_);
 
-    if (std::ranges::any_of(extensions,
-                            [](auto& extension) { return strcmp(extension, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0; })) {
-        const VkDebugUtilsMessengerCreateInfoEXT dbg_messenger_create_info = {
-            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
-            .messageSeverity =
-                VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
-            .messageType =
-                VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
-            .pfnUserCallback = dbg_callback
-        };
+    if (enable_debug_messenger) {
         VkResult result = vkCreateDebugUtilsMessengerEXT(handle_, &dbg_messenger_create_info, nullptr, &dbg_messenger_);
         if (result != VK_SUCCESS) {
             throw std::runtime_error{ "Failed to create debug messenger." };

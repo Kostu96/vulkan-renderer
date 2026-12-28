@@ -57,11 +57,15 @@ struct DirectionalLight {
 };
 
 // A directional light that the sky also shows as a disk, as bright as its irradiance spread over the
-// disk. An angular radius of 0 draws no disk.
+// disk. An angular radius of 0 draws no disk. Around the disk the sky shows a glow of scattered light,
+// which does not light the scene.
 struct CelestialLight {
     DirectionalLight light;
     // Half the angle the disk spans; the default is the real sun's.
     float angular_radius = glm::radians(0.265f);
+    // Added to the sky at the disk's edge, fading to 0 at glow_angular_radius from the disk's center.
+    glm::vec3 glow_radiance{ 0.0f };
+    float glow_angular_radius = glm::radians(10.0f);
 };
 
 // The sky blends from the horizon color to the zenith color with elevation; it lights the scene and

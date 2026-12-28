@@ -37,15 +37,17 @@ struct SkyKey {
     glm::vec3 horizon_radiance;
     glm::vec3 sun_color;
     float sun_intensity;
+    glm::vec3 glow_radiance;
+    float glow_angular_radius_degrees;
     float exposure_stops;
 };
 
 constexpr std::array sky_keys = {
-    SkyKey{ -12.0f, { 0.004f, 0.006f, 0.015f }, { 0.006f, 0.008f, 0.016f }, { 1.0f, 0.45f, 0.2f }, 0.0f, 3.0f },
-    SkyKey{ -4.0f, { 0.012f, 0.022f, 0.06f }, { 0.10f, 0.06f, 0.05f }, { 1.0f, 0.45f, 0.2f }, 0.0f, 1.5f },
-    SkyKey{ 0.0f, { 0.03f, 0.06f, 0.14f }, { 0.32f, 0.17f, 0.08f }, { 1.0f, 0.45f, 0.2f }, 0.0f, 0.7f },
-    SkyKey{ 10.0f, { 0.045f, 0.09f, 0.21f }, { 0.30f, 0.25f, 0.20f }, { 1.0f, 0.75f, 0.5f }, 2.0f, 0.25f },
-    SkyKey{ 30.0f, { 0.05f, 0.10f, 0.25f }, { 0.25f, 0.28f, 0.32f }, { 1.0f, 0.97f, 0.92f }, 3.0f, 0.0f }
+    SkyKey{ -12.0f, { 0.004f, 0.006f, 0.015f }, { 0.006f, 0.008f, 0.016f }, { 1.0f, 0.45f, 0.2f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 30.0f, 3.0f },
+    SkyKey{ -4.0f, { 0.012f, 0.022f, 0.06f }, { 0.10f, 0.06f, 0.05f }, { 1.0f, 0.45f, 0.2f }, 0.0f, { 0.12f, 0.05f, 0.03f }, 35.0f, 1.5f },
+    SkyKey{ 0.0f, { 0.03f, 0.06f, 0.14f }, { 0.32f, 0.17f, 0.08f }, { 1.0f, 0.45f, 0.2f }, 0.0f, { 0.9f, 0.4f, 0.15f }, 30.0f, 0.7f },
+    SkyKey{ 10.0f, { 0.045f, 0.09f, 0.21f }, { 0.30f, 0.25f, 0.20f }, { 1.0f, 0.75f, 0.5f }, 2.0f, { 0.8f, 0.55f, 0.3f }, 20.0f, 0.25f },
+    SkyKey{ 30.0f, { 0.05f, 0.10f, 0.25f }, { 0.25f, 0.28f, 0.32f }, { 1.0f, 0.97f, 0.92f }, 3.0f, { 0.4f, 0.38f, 0.33f }, 10.0f, 0.0f }
 };
 
 SkyKey mix(const SkyKey& a, const SkyKey& b, float t) {
@@ -55,6 +57,8 @@ SkyKey mix(const SkyKey& a, const SkyKey& b, float t) {
         .horizon_radiance = glm::mix(a.horizon_radiance, b.horizon_radiance, t),
         .sun_color = glm::mix(a.sun_color, b.sun_color, t),
         .sun_intensity = glm::mix(a.sun_intensity, b.sun_intensity, t),
+        .glow_radiance = glm::mix(a.glow_radiance, b.glow_radiance, t),
+        .glow_angular_radius_degrees = glm::mix(a.glow_angular_radius_degrees, b.glow_angular_radius_degrees, t),
         .exposure_stops = glm::mix(a.exposure_stops, b.exposure_stops, t)
     };
 }
@@ -145,7 +149,8 @@ public:
                 .near_plane = 0.1f,
                 .exposure = std::exp2(key.exposure_stops)
             },
-            .sun = { .light = { .direction = -to_sun, .color = key.sun_color, .intensity = key.sun_intensity }, .angular_radius = sun_angular_radius },
+            .sun = { .light = { .direction = -to_sun, .color = key.sun_color, .intensity = key.sun_intensity }, .angular_radius = sun_angular_radius,
+                     .glow_radiance = key.glow_radiance, .glow_angular_radius = glm::radians(key.glow_angular_radius_degrees) },
             .sky = { .zenith_radiance = key.zenith_radiance, .horizon_radiance = key.horizon_radiance, .ground_albedo = ground_albedo },
             .draws = draws_
         };

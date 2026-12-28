@@ -318,6 +318,8 @@ struct FrameUniforms {
     float sun_angular_radius;
     alignas(16) glm::vec3 sun_irradiance;
     alignas(16) glm::vec3 sun_disk_radiance;
+    alignas(16) glm::vec3 sun_glow_radiance;
+    float sun_glow_angular_radius;
     alignas(16) glm::vec3 sky_zenith_radiance;
     alignas(16) glm::vec3 sky_horizon_radiance;
     alignas(16) glm::vec3 ground_radiance;
@@ -401,6 +403,8 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame, VkExtent2D extent, Sky
         .sun_angular_radius = std::max(frame.sun.angular_radius, 0.0f),
         .sun_irradiance = sun_irradiance,
         .sun_disk_radiance = disk_radiance(frame.sun),
+        .sun_glow_radiance = frame.sun.glow_radiance,
+        .sun_glow_angular_radius = frame.sun.glow_angular_radius,
         .sky_zenith_radiance = sky.zenith_radiance,
         .sky_horizon_radiance = sky.horizon_radiance,
         .ground_radiance = ground_radiance,

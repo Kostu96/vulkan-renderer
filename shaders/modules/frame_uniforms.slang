@@ -6,6 +6,8 @@ struct FrameUniforms {
     float sun_angular_radius;
     float3 sun_irradiance;
     float3 sun_disk_radiance;
+    float3 sun_glow_radiance;
+    float sun_glow_angular_radius;
     float3 sky_zenith_radiance;
     float3 sky_horizon_radiance;
     float3 ground_radiance;

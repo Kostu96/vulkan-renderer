@@ -21,13 +21,17 @@ float sky_gradient(float z) {
     }
 }
 
+float3 sky_gradient_radiance(float z) {
+    return lerp(frame.sky_horizon_radiance, frame.sky_zenith_radiance, sky_gradient(z));
+}
+
 // Radiance arriving from the direction: the sky gradient above the horizon, the ground below it.
 float3 sky_radiance(float3 direction) {
     if (direction.z < 0.0) {
         return frame.ground_radiance;
     }
 
-    return lerp(frame.sky_horizon_radiance, frame.sky_zenith_radiance, sky_gradient(direction.z));
+    return sky_gradient_radiance(direction.z);
 }
 
 // Exact for a uniform sky over a uniform ground; a close fit for a gradient.

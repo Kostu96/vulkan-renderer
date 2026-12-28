@@ -56,7 +56,7 @@ constexpr float SUN_SHADOW_DISTANCE = 60.0f;
 // light grazes the surface; the scene pass looks the receiver up from a point moved off the surface
 // along its normal by this many texels, scaled down as the surface faces the light.
 constexpr float SHADOW_DEPTH_BIAS_CONSTANT = 1.0f;
-constexpr float SHADOW_DEPTH_BIAS_SLOPE = 2.0f;
+constexpr float SHADOW_DEPTH_BIAS_SLOPE = 3.0f;
 constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
 
 const std::vector<const char*> required_device_extensions = {

@@ -1,3 +1,6 @@
+// Must match MAX_SHADOW_VIEWS in renderer.cpp.
+static const uint MAX_SHADOW_VIEWS = 4;
+
 struct FrameUniforms {
     float4x4 view_projection;
     float4x4 inverse_view_projection;
@@ -15,6 +18,8 @@ struct FrameUniforms {
     float3 ambient_irradiance_up;
     float3 ambient_irradiance_side;
     float3 ambient_irradiance_down;
+    // World space to the clip space of each shadow map layer.
+    float4x4 shadow_view_projections[MAX_SHADOW_VIEWS];
 };
 
 [[vk::binding(0, 0)]]

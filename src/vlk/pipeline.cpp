@@ -10,9 +10,11 @@ namespace vlk {
 Pipeline::Pipeline(const Device& device, const PipelineLayout& layout, const GraphicsPipelineDesc& desc) :
     device_{ device }
 {
+    const uint32_t color_attachment_count = desc.color_attachment_format != VK_FORMAT_UNDEFINED ? 1 : 0;
+
     const VkPipelineRenderingCreateInfo rendering_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        .colorAttachmentCount = 1,
+        .colorAttachmentCount = color_attachment_count,
         .pColorAttachmentFormats = &desc.color_attachment_format,
         .depthAttachmentFormat = desc.depth_attachment_format
     };
@@ -38,7 +40,7 @@ Pipeline::Pipeline(const Device& device, const PipelineLayout& layout, const Gra
 
     const VkPipelineRasterizationStateCreateInfo rasterization_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        .depthClampEnable = VK_FALSE,
+        .depthClampEnable = desc.depth_clamp,
         .rasterizerDiscardEnable = VK_FALSE,
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = desc.cull_mode,
@@ -77,7 +79,7 @@ Pipeline::Pipeline(const Device& device, const PipelineLayout& layout, const Gra
     const VkPipelineColorBlendStateCreateInfo color_blend_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .logicOpEnable = VK_FALSE,
-        .attachmentCount = 1,
+        .attachmentCount = color_attachment_count,
         .pAttachments = &color_blend_attachment
     };
 

@@ -127,7 +127,8 @@ void Swapchain::create(const VkSurfaceCapabilitiesKHR& surface_caps, VkExtent2D 
     image_views_.reserve(images_.size());
     render_finished_semaphores_.reserve(images_.size());
     for (auto image : images_) {
-        image_views_.emplace_back(device_, image, format_.format, VK_IMAGE_ASPECT_COLOR_BIT);
+        image_views_.emplace_back(device_, image, format_.format, VK_IMAGE_VIEW_TYPE_2D,
+                                  VkImageSubresourceRange{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 });
         render_finished_semaphores_.emplace_back(device_);
     }
 }

@@ -1,3 +1,4 @@
+import draw_data;
 import frame_uniforms;
 import sky_lighting;
 
@@ -13,11 +14,6 @@ struct VertexOutput {
     nointerpolation uint material_index;
 };
 
-struct DrawData {
-    float4x4 model;
-    uint material_index;
-};
-
 struct Material {
     float3 base_color;
     float roughness;
@@ -29,9 +25,6 @@ static const float PI = 3.14159265359;
 static const float DIELECTRIC_F0 = 0.04;
 // Keeps alpha^2 representable and the sun's highlight wider than a pixel.
 static const float MIN_ROUGHNESS = 0.045;
-
-[[vk::binding(1, 0)]]
-StructuredBuffer<DrawData> draws;
 
 [[vk::binding(2, 0)]]
 StructuredBuffer<Material> materials;
@@ -87,7 +80,6 @@ float3 ambient_specular_radiance(float3 reflection, float alpha) {
     return lerp(sharp, blurred, alpha);
 }
 
-// The renderer passes each draw's index as firstInstance, so the instance index selects its DrawData.
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID) {
     const DrawData draw = draws[draw_index];

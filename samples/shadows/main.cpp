@@ -35,6 +35,9 @@ constexpr float fence_post_spacing = 3.0f;
 constexpr float vehicle_travel = 6.0f;
 constexpr glm::vec3 vehicle_size{ 4.0f, 1.8f, 1.4f };
 
+// Shorter than the renderer's default, so the far fence posts show where shadows end.
+constexpr float shadow_distance = 30.0f;
+
 float loop_phase(float time_seconds) {
     return glm::two_pi<float>() * time_seconds / loop_seconds;
 }
@@ -118,7 +121,7 @@ public:
                 .bloom_strength = samples::BLOOM_STRENGTH
             },
             .sun = { .light = { .direction = -direction_to_sun(time_seconds), .color = { 1.0f, 0.93f, 0.82f }, .intensity = 3.0f },
-                     .angular_radius = glm::radians(0.5f), .casts_shadows = true },
+                     .angular_radius = glm::radians(0.5f), .casts_shadows = true, .shadow_distance = shadow_distance },
             // Dimmer than a real afternoon sky, so the sun dominates and shadows read clearly.
             .sky = { .zenith_radiance = { 0.03f, 0.06f, 0.15f }, .horizon_radiance = { 0.12f, 0.14f, 0.17f }, .ground_albedo = ground_albedo },
             .draws = draws_

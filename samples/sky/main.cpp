@@ -96,6 +96,12 @@ glm::mat4 placed(glm::vec3 position, glm::vec3 scale, float z_rotation_degrees =
     return glm::scale(rotated, scale);
 }
 
+// The scene is laid out looking north, then turned to face east-southeast (clockwise from north), where
+// the sun rises and climbs through the morning, so the sun is in view from sunrise until about 08:40.
+constexpr float view_heading_degrees = 115.0f;
+
+const glm::mat4 layout_to_world = glm::rotate(glm::mat4(1.0f), glm::radians(-view_heading_degrees), glm::vec3(0.0f, 0.0f, 1.0f));
+
 class SkySample final : public samples::Sample {
 public:
     explicit SkySample(vkr::Renderer& renderer) {
@@ -116,6 +122,9 @@ public:
             vkr::Draw{ .mesh = cube, .material = orange_paint, .transform = placed({ 0.2f, -2.2f, 0.5f }, glm::vec3(1.0f), 30.0f) },
             vkr::Draw{ .mesh = cube, .material = grey_concrete, .transform = placed({ 4.2f, 3.5f, 2.0f }, { 0.6f, 0.6f, 4.0f }) }
         };
+        for (vkr::Draw& draw : draws_) {
+            draw.transform = layout_to_world * draw.transform;
+        }
     }
 
     vkr::FrameDesc build_frame(float time_seconds) override {
@@ -123,11 +132,12 @@ public:
         const glm::vec3 to_sun = direction_to_sun(hour);
         const SkyKey key = sky_key_for_elevation(glm::degrees(std::asin(to_sun.z)));
 
-        // Eye height, looking north and slightly up so the horizon sits in the lower third.
-        const glm::vec3 eye{ 0.0f, -8.0f, 1.7f };
+        // Eye height, looking slightly up so the horizon sits in the lower third.
+        const glm::vec3 eye = layout_to_world * glm::vec4(0.0f, -8.0f, 1.7f, 1.0f);
+        const glm::vec3 forward = layout_to_world * glm::vec4(0.0f, 1.0f, 0.155f, 0.0f);
         return {
             .camera = {
-                .view = glm::lookAt(eye, eye + glm::vec3(0.0f, 1.0f, 0.155f), glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 0.0f, 1.0f)),
                 .vertical_fov_radians = glm::radians(50.0f),
                 .near_plane = 0.1f,
                 .exposure = std::exp2(key.exposure_stops)

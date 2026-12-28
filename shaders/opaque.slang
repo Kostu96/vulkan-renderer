@@ -29,6 +29,25 @@ static const float MIN_ROUGHNESS = 0.045;
 [[vk::binding(2, 0)]]
 StructuredBuffer<Material> materials;
 
+[[vk::binding(3, 0)]]
+Sampler2DArrayShadow shadow_map;
+
+// The share of the sun's light that reaches the point, 1 outside the shadow map.
+float sun_visibility(float3 world_position) {
+    if (frame.sun_shadow_cascade_count == 0) {
+        return 1.0;
+    }
+
+    // Orthographic, so w is 1.
+    const float3 shadow_position = mul(frame.shadow_view_projections[0], float4(world_position, 1.0)).xyz;
+    const float2 uv = shadow_position.xy * 0.5 + 0.5;
+    if (any(uv < 0.0) || any(uv > 1.0) || shadow_position.z > 1.0) {
+        return 1.0;
+    }
+
+    return shadow_map.SampleCmpLevelZero(float3(uv, 0.0), shadow_position.z);
+}
+
 // Transforms by the cofactor matrix: the inverse transpose of the model's 3x3 part scaled by its
 // determinant. The scale disappears after normalization, so normals stay perpendicular to surfaces
 // under non-uniform scale without a separate normal matrix.
@@ -116,7 +135,7 @@ float4 frag_main(VertexOutput input) : SV_Target {
     const float3 specular_brdf = distribution_ggx(n_dot_h, alpha)
                                * visibility_smith_ggx_correlated(n_dot_v, n_dot_l, alpha)
                                * fresnel_schlick(v_dot_h, f0);
-    const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l;
+    const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l * sun_visibility(input.world_position);
 
     const float3 ambient_diffuse = diffuse_brdf * ambient_irradiance(n);
     const float3 ambient_specular = ambient_specular_reflectance(f0, roughness, n_dot_v)

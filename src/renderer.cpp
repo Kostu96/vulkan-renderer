@@ -150,7 +150,9 @@ bool meets_requirements(const vlk::PhysicalDevice& physical_device) {
     return has_extensions &&
            physical_device.get_features().depthClamp &&
            supports_format(DEPTH_FORMAT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
-           supports_format(SHADOW_MAP_FORMAT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+           supports_format(SHADOW_MAP_FORMAT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 }
 
 // Discrete GPUs are usually the fastest, CPU implementations the slowest.
@@ -373,6 +375,8 @@ glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
 struct ShadowViews {
     std::array<glm::mat4, MAX_SHADOW_VIEWS> view_projections{};
     uint32_t count = 0;
+    // The sun's cascades are the first views.
+    uint32_t sun_cascade_count = 0;
 };
 
 // An orthographic view along the light that covers the bounding sphere of the camera frustum's slice
@@ -416,8 +420,11 @@ glm::mat4 fit_directional_shadow_view(const Camera& camera, VkExtent2D extent, g
 
 ShadowViews make_shadow_views(const FrameDesc& frame, VkExtent2D extent) {
     ShadowViews views;
-    views.view_projections[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(frame.sun.light.direction), SUN_SHADOW_DISTANCE);
-    views.count = SUN_CASCADE_COUNT;
+    if (frame.sun.casts_shadows) {
+        views.view_projections[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(frame.sun.light.direction), SUN_SHADOW_DISTANCE);
+        views.count = SUN_CASCADE_COUNT;
+        views.sun_cascade_count = SUN_CASCADE_COUNT;
+    }
     return views;
 }
 
@@ -439,6 +446,7 @@ struct FrameUniforms {
     alignas(16) glm::vec3 ambient_irradiance_side;
     alignas(16) glm::vec3 ambient_irradiance_down;
     alignas(16) std::array<glm::mat4, MAX_SHADOW_VIEWS> shadow_view_projections;
+    uint32_t sun_shadow_cascade_count;
 };
 
 // Must match sky_gradient() in shaders/modules/sky_lighting.slang.
@@ -527,7 +535,8 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame,
         .ambient_irradiance_up = sky_irradiance_up,
         .ambient_irradiance_side = sky_irradiance_side + 0.5f * pi * ground_radiance,
         .ambient_irradiance_down = pi * ground_radiance,
-        .shadow_view_projections = shadow_views.view_projections
+        .shadow_view_projections = shadow_views.view_projections,
+        .sun_shadow_cascade_count = shadow_views.sun_cascade_count
     };
 }
 
@@ -549,6 +558,7 @@ static_assert(sizeof(GpuMaterial) == 32);
 constexpr uint32_t FRAME_UNIFORMS_BINDING = 0;
 constexpr uint32_t DRAW_DATA_BINDING = 1;
 constexpr uint32_t MATERIALS_BINDING = 2;
+constexpr uint32_t SHADOW_MAP_BINDING = 3;
 
 const std::array desc_set_layout_bindings = {
     VkDescriptorSetLayoutBinding{
@@ -566,6 +576,12 @@ const std::array desc_set_layout_bindings = {
     VkDescriptorSetLayoutBinding{
         .binding = MATERIALS_BINDING,
         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+    },
+    VkDescriptorSetLayoutBinding{
+        .binding = SHADOW_MAP_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
     }
@@ -668,7 +684,7 @@ const std::array descriptor_pool_sizes = {
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = NUM_FRAMES_IN_FLIGHT },
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * NUM_FRAMES_IN_FLIGHT },
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1 },
-    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1 + MAX_BLOOM_DESCRIPTOR_SETS }
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = NUM_FRAMES_IN_FLIGHT + 1 + MAX_BLOOM_DESCRIPTOR_SETS }
 };
 
 constexpr uint32_t SKY_GRADIENT_CONSTANT_ID = 0;
@@ -781,6 +797,7 @@ private:
     vlk::Sampler vk_bloom_sampler_;
     // Shared by the frames in flight; one layer per shadow view.
     vlk::Image vk_shadow_map_;
+    vlk::Sampler vk_shadow_sampler_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::PipelineLayout vk_scene_pipeline_layout_;
     vlk::PipelineLayout vk_shadow_pipeline_layout_;
@@ -835,6 +852,9 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
                     1,
                     SUN_CASCADE_COUNT,
                     VK_IMAGE_VIEW_TYPE_2D_ARRAY },
+    // A point is lit where its depth from the light is at most the stored depth. Linear filtering blends
+    // the four nearest comparisons, the hardware's 2x2 percentage-closer filtering.
+    vk_shadow_sampler_{ vk_device_, vlk::SamplerDesc{ .compare_op = VK_COMPARE_OP_LESS_OR_EQUAL } },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
     vk_scene_pipeline_layout_{ vk_device_, vk_desc_set_layout_ },
     vk_shadow_pipeline_layout_{ vk_device_, vk_desc_set_layout_, std::span{ &shadow_pass_push_constant_range, 1 } },
@@ -1175,6 +1195,12 @@ void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
         .range = VK_WHOLE_SIZE
     };
 
+    const VkDescriptorImageInfo shadow_map_info = {
+        .sampler = vk_shadow_sampler_,
+        .imageView = vk_shadow_map_.get_view(),
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    };
+
     const VkDescriptorSet desc_set = vk_desc_sets_[frame_index];
     const std::array writes = {
         VkWriteDescriptorSet{
@@ -1200,6 +1226,14 @@ void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
             .descriptorCount = 1,
             .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
             .pBufferInfo = &materials_info
+        },
+        VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = desc_set,
+            .dstBinding = SHADOW_MAP_BINDING,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &shadow_map_info
         }
     };
     vkUpdateDescriptorSets(vk_device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);

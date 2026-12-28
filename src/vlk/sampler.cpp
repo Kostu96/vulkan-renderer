@@ -17,6 +17,8 @@ Sampler::Sampler(const Device& device, const SamplerDesc& desc) :
         .addressModeU = desc.address_mode,
         .addressModeV = desc.address_mode,
         .addressModeW = desc.address_mode,
+        .compareEnable = desc.compare_op.has_value(),
+        .compareOp = desc.compare_op.value_or(VK_COMPARE_OP_NEVER),
         .maxLod = VK_LOD_CLAMP_NONE
     };
     VkResult result = vkCreateSampler(device_, &create_info, nullptr, &handle_);

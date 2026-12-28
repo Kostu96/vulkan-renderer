@@ -20,6 +20,8 @@ struct FrameUniforms {
     float3 ambient_irradiance_down;
     // World space to the clip space of each shadow map layer.
     float4x4 shadow_view_projections[MAX_SHADOW_VIEWS];
+    // The sun's cascades are the first shadow views; 0 means the sun casts no shadows.
+    uint sun_shadow_cascade_count;
 };
 
 [[vk::binding(0, 0)]]

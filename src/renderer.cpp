@@ -95,6 +95,100 @@ vlk::Instance create_instance(const RendererDesc& desc) {
              desc.enable_validation ? &layer_settings_info : nullptr };
 }
 
+struct DeviceSelection {
+    vlk::PhysicalDevice physical_device;
+    uint32_t queue_family_index;
+};
+
+std::optional<uint32_t> find_queue_family(const vlk::PhysicalDevice& physical_device, VkSurfaceKHR surface) {
+    for (auto [index, queue_family] : std::views::enumerate(physical_device.get_queue_family_properties())) {
+        const auto family_index = static_cast<uint32_t>(index);
+        if ((queue_family.queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
+            (queue_family.queueFlags & VK_QUEUE_TRANSFER_BIT) &&
+            physical_device.get_surface_support(family_index, surface)) {
+            return family_index;
+        }
+    }
+
+    return std::nullopt;
+}
+
+bool meets_requirements(const vlk::PhysicalDevice& physical_device) {
+    if (physical_device.get_properties().apiVersion < VULKAN_API_VERSION) {
+        return false;
+    }
+
+    const auto extensions = physical_device.get_extension_properties();
+    const bool has_extensions = std::ranges::all_of(required_device_extensions, [&extensions](const char* required) {
+        return std::ranges::any_of(extensions, [required](const VkExtensionProperties& extension) {
+            return std::strcmp(extension.extensionName, required) == 0;
+        });
+    });
+
+    const VkFormatProperties depth_format_props = physical_device.get_format_properties(DEPTH_FORMAT);
+    return has_extensions && (depth_format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+}
+
+// Discrete GPUs are usually the fastest, CPU implementations the slowest.
+int device_type_rank(VkPhysicalDeviceType type) {
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        return 4;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        return 3;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+        return 2;
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+// Of the devices that meet the requirements, picks the best ranked type. Ties go to the device the
+// loader lists first.
+DeviceSelection select_device(const vlk::Instance& instance, VkSurfaceKHR surface) {
+    std::optional<DeviceSelection> selection;
+    int selected_rank = -1;
+    for (const vlk::PhysicalDevice& physical_device : instance.get_physical_devices()) {
+        if (!meets_requirements(physical_device)) {
+            continue;
+        }
+
+        const std::optional<uint32_t> queue_family_index = find_queue_family(physical_device, surface);
+        const int rank = device_type_rank(physical_device.get_properties().deviceType);
+        if (queue_family_index && rank > selected_rank) {
+            selection = DeviceSelection{ physical_device, *queue_family_index };
+            selected_rank = rank;
+        }
+    }
+
+    if (!selection) {
+        throw std::runtime_error{ "No Vulkan device meets the renderer's requirements." };
+    }
+
+    std::println("[VKR] Using Vulkan device: {}", selection->physical_device.get_properties().deviceName);
+    return *selection;
+}
+
+vlk::Device create_device(const DeviceSelection& selection) {
+    const float queue_priority = 1.0f;
+    VkDeviceQueueCreateInfo queue_create_info = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = selection.queue_family_index,
+        .queueCount = 1,
+        .pQueuePriorities = &queue_priority
+    };
+
+    const VkPhysicalDeviceVulkan13Features vlk13_features = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .synchronization2 = VK_TRUE,
+        .dynamicRendering = VK_TRUE
+    };
+
+    return { selection.physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk13_features };
+}
+
 void transition_image_layout(VkCommandBuffer cmd_buffer,
                              VkImage image,
                              VkImageLayout old_layout,
@@ -416,8 +510,6 @@ public:
     std::optional<CapturedImage> render_and_capture(const FrameDesc& frame);
 private:
     bool render_frame(const FrameDesc& frame, CapturedImage* capture);
-    vlk::PhysicalDevice choose_physical_device_and_queue_family();
-    vlk::Device create_device();
     VkSurfaceFormatKHR choose_swapchain_surface_format();
     bool recreate_swapchain();
     void create_render_targets();
@@ -441,7 +533,7 @@ private:
     SkyGradientIntegrals sky_gradient_integrals_;
     vlk::Instance vk_instance_;
     vlk::Surface vk_surface_;
-    uint32_t vk_queue_family_index_;
+    DeviceSelection vk_device_selection_;
     vlk::Device vk_device_;
     vlk::Queue vk_queue_;
     vlk::CommandPool vk_staging_cmd_pool_;
@@ -477,10 +569,11 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     sky_gradient_integrals_{ integrate_sky_gradient(desc.sky_gradient) },
     vk_instance_{ create_instance(desc) },
     vk_surface_{ vk_instance_, desc.window },
-    vk_device_{ create_device() },
-    vk_queue_{ vk_device_.get_queue(vk_queue_family_index_) },
-    vk_staging_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, vk_queue_family_index_ },
-    vk_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, vk_queue_family_index_ },
+    vk_device_selection_{ select_device(vk_instance_, vk_surface_) },
+    vk_device_{ create_device(vk_device_selection_) },
+    vk_queue_{ vk_device_.get_queue(vk_device_selection_.queue_family_index) },
+    vk_staging_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, vk_device_selection_.queue_family_index },
+    vk_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, vk_device_selection_.queue_family_index },
     vk_memory_allocator_{ vk_instance_, vk_device_, VULKAN_API_VERSION },
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
@@ -644,65 +737,6 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
     }
 
     return true;
-}
-
-vlk::PhysicalDevice Renderer::Impl::choose_physical_device_and_queue_family() {
-    auto physical_devices = vk_instance_.get_physical_devices();
-    for (auto& physical_device : physical_devices) {
-        // TODO(Kostu): Device scoring
-        auto physical_device_props = physical_device.get_properties();
-        auto physical_device_extensions = physical_device.get_extension_properties();
-        auto queue_family_props = physical_device.get_queue_family_properties();
-
-        bool is_suitable = (physical_device_props.apiVersion >= VULKAN_API_VERSION);
-
-        bool has_graphics_capable_queue = false;
-        for (auto [idx, queue_family] : std::views::enumerate(queue_family_props)) {
-            if ((queue_family.queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
-                (queue_family.queueFlags & VK_QUEUE_TRANSFER_BIT) &&
-                physical_device.get_surface_support(static_cast<uint32_t>(idx), vk_surface_))
-            {
-                has_graphics_capable_queue = true;
-                vk_queue_family_index_ = static_cast<uint32_t>(idx);
-                break;
-            }
-        }
-        is_suitable = is_suitable && has_graphics_capable_queue;
-
-        bool found = true;
-        for (auto& extension : required_device_extensions) {
-            auto it = std::ranges::find_if(physical_device_extensions, [extension](auto& ext) { return std::strcmp(ext.extensionName, extension) == 0; });
-            found = found && it != physical_device_extensions.end();
-        }
-        is_suitable = is_suitable && found;
-
-        const VkFormatProperties depth_format_props = physical_device.get_format_properties(DEPTH_FORMAT);
-        is_suitable = is_suitable && (depth_format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
-
-        if (is_suitable) {
-            return physical_device;
-        }
-    }
-
-    throw std::runtime_error("Failed to pick Vulkan physical device.");
-}
-
-vlk::Device Renderer::Impl::create_device() {
-    auto physical_device = choose_physical_device_and_queue_family();
-
-    float queue_priority = 1.0f;
-    VkDeviceQueueCreateInfo queue_create_info = {};
-    queue_create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queue_create_info.queueFamilyIndex = vk_queue_family_index_;
-    queue_create_info.queueCount = 1;
-    queue_create_info.pQueuePriorities = &queue_priority;
-
-    VkPhysicalDeviceVulkan13Features vlk13_features = {};
-    vlk13_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    vlk13_features.dynamicRendering = VK_TRUE;
-    vlk13_features.synchronization2 = VK_TRUE;
-
-    return { physical_device, std::span{ &queue_create_info, 1 }, std::span{ required_device_extensions }, &vlk13_features };
 }
 
 VkSurfaceFormatKHR Renderer::Impl::choose_swapchain_surface_format() {

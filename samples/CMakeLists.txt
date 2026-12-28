@@ -36,7 +36,7 @@ set_target_properties(samples-common PROPERTIES FOLDER samples)
 
 # A sample's test <name>-<n> renders n frames in a window this size and compares the last one with
 # <name>/reference-<n>.png. The update-references target rewrites those images.
-set(SAMPLE_CAPTURE_SIZE --width 800 --height 600)
+set(SAMPLE_CAPTURE_SIZE --width 1200 --height 900)
 add_custom_target(update-references)
 set_target_properties(update-references PROPERTIES FOLDER samples)
 

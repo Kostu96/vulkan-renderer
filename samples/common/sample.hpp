@@ -5,6 +5,8 @@
 
 namespace samples {
 
+inline constexpr float BLOOM_STRENGTH = 0.03f;
+
 class Sample {
 public:
     virtual ~Sample() = default;

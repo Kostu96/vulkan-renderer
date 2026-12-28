@@ -147,7 +147,8 @@ public:
                 .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 0.0f, 1.0f)),
                 .vertical_fov_radians = glm::radians(50.0f),
                 .near_plane = 0.1f,
-                .exposure = std::exp2(key.exposure_stops)
+                .exposure = std::exp2(key.exposure_stops),
+                .bloom_strength = samples::BLOOM_STRENGTH
             },
             .sun = { .light = { .direction = -to_sun, .color = key.sun_color, .intensity = key.sun_intensity }, .angular_radius = sun_angular_radius,
                      .glow_radiance = key.glow_radiance, .glow_angular_radius = glm::radians(key.glow_angular_radius_degrees) },

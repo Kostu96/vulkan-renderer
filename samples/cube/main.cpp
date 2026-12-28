@@ -31,7 +31,8 @@ public:
             .camera = {
                 .view = glm::lookAt(glm::vec3(3.0f, 3.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
                 .vertical_fov_radians = glm::radians(45.0f),
-                .near_plane = 0.1f
+                .near_plane = 0.1f,
+                .bloom_strength = samples::BLOOM_STRENGTH
             },
             .sun = { .light = { .direction = { -0.5f, -0.3f, -1.0f }, .intensity = 3.0f } },
             .sky = { .zenith_radiance = { 0.05f, 0.10f, 0.25f }, .horizon_radiance = { 0.25f, 0.28f, 0.32f } },

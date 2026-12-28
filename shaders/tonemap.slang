@@ -1,3 +1,4 @@
+import bloom;
 import fullscreen_triangle;
 
 struct VertexOutput {
@@ -5,11 +6,17 @@ struct VertexOutput {
 };
 
 struct TonemapConstants {
+    float2 inverse_extent;
+    float2 bloom_texel_size;
     float exposure;
+    float bloom_strength;
 };
 
 [[vk::binding(0, 0)]]
 Texture2D<float4> hdr_image;
+
+[[vk::binding(1, 0)]]
+Sampler2D bloom_image;
 
 [[vk::push_constant]]
 ConstantBuffer<TonemapConstants> constants;
@@ -78,6 +85,9 @@ float3 dither(float3 color, uint2 pixel) {
 float4 frag_main(VertexOutput input) : SV_Target {
     const uint2 pixel = uint2(input.position.xy);
     const float3 radiance = hdr_image.Load(int3(pixel, 0)).rgb;
-    const float3 color = tonemap_pbr_neutral(radiance * constants.exposure);
+    const float2 uv = input.position.xy * constants.inverse_extent;
+    const float3 bloom = bloom_tent_filter(bloom_image, uv, constants.bloom_texel_size);
+    const float3 bloomed = lerp(radiance, bloom, constants.bloom_strength);
+    const float3 color = tonemap_pbr_neutral(bloomed * constants.exposure);
     return float4(dither(color, pixel), 1.0);
 }

@@ -1,4 +1,6 @@
 #include "vkr/renderer.hpp"
+#include "shaders/bloom_downsample.spv.hpp"
+#include "shaders/bloom_upsample.spv.hpp"
 #include "shaders/opaque.spv.hpp"
 #include "shaders/sky.spv.hpp"
 #include "shaders/tonemap.spv.hpp"
@@ -32,6 +34,10 @@ constexpr VkFormat HDR_COLOR_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
 constexpr uint32_t MAX_MATERIALS = 4096;
 constexpr uint32_t INITIAL_DRAW_CAPACITY = 1024;
+// The bloom chain halves until its smallest mip's short side would drop below this, so the widest
+// blur covers the same share of the screen at any resolution.
+constexpr uint32_t BLOOM_MIN_MIP_SIZE = 8;
+constexpr uint32_t MAX_BLOOM_MIP_LEVELS = 16;
 
 const std::vector<const char*> required_device_extensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME
@@ -199,6 +205,8 @@ struct ImageTransition {
     VkAccessFlags2 src_access;
     VkPipelineStageFlags2 dst_stage;
     VkAccessFlags2 dst_access;
+    uint32_t base_mip_level = 0;
+    uint32_t mip_level_count = VK_REMAINING_MIP_LEVELS;
 };
 
 void transition_image_layout(VkCommandBuffer cmd_buffer, const ImageTransition& transition) {
@@ -211,7 +219,7 @@ void transition_image_layout(VkCommandBuffer cmd_buffer, const ImageTransition& 
         .oldLayout = transition.old_layout,
         .newLayout = transition.new_layout,
         .image = transition.image,
-        .subresourceRange = { transition.aspect, 0, 1, 0, 1 }
+        .subresourceRange = { transition.aspect, transition.base_mip_level, transition.mip_level_count, 0, 1 }
     };
     const VkDependencyInfo deps_info = {
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
@@ -219,6 +227,35 @@ void transition_image_layout(VkCommandBuffer cmd_buffer, const ImageTransition& 
         .pImageMemoryBarriers = &barrier
     };
     vkCmdPipelineBarrier2(cmd_buffer, &deps_info);
+}
+
+void set_viewport_and_scissor(VkCommandBuffer cmd_buffer, VkExtent2D extent) {
+    const VkViewport viewport = { 0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f };
+    vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
+    const VkRect2D scissor = { { 0, 0 }, extent };
+    vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
+}
+
+VkExtent2D bloom_base_extent(VkExtent2D frame_extent) {
+    return { std::max(frame_extent.width / 2, 1u), std::max(frame_extent.height / 2, 1u) };
+}
+
+uint32_t bloom_mip_level_count(VkExtent2D base_extent) {
+    uint32_t levels = 1;
+    uint32_t short_side = std::min(base_extent.width, base_extent.height);
+    while (short_side / 2 >= BLOOM_MIN_MIP_SIZE && levels < MAX_BLOOM_MIP_LEVELS) {
+        short_side /= 2;
+        ++levels;
+    }
+    return levels;
+}
+
+VkExtent2D mip_extent(VkExtent2D base_extent, uint32_t mip_level) {
+    return { std::max(base_extent.width >> mip_level, 1u), std::max(base_extent.height >> mip_level, 1u) };
+}
+
+glm::vec2 texel_size(VkExtent2D extent) {
+    return { 1.0f / static_cast<float>(extent.width), 1.0f / static_cast<float>(extent.height) };
 }
 
 constexpr VkDeviceSize CAPTURE_BYTES_PER_PIXEL = 4;
@@ -455,6 +492,7 @@ const std::array desc_set_layout_bindings = {
 };
 
 constexpr uint32_t HDR_IMAGE_BINDING = 0;
+constexpr uint32_t BLOOM_IMAGE_BINDING = 1;
 
 const std::array tonemap_desc_set_layout_bindings = {
     VkDescriptorSetLayoutBinding{
@@ -462,11 +500,20 @@ const std::array tonemap_desc_set_layout_bindings = {
         .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
         .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+    },
+    VkDescriptorSetLayoutBinding{
+        .binding = BLOOM_IMAGE_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
     }
 };
 
 struct TonemapPushConstants {
+    glm::vec2 inverse_extent;
+    glm::vec2 bloom_texel_size;
     float exposure;
+    float bloom_strength;
 };
 
 const VkPushConstantRange tonemap_push_constant_range = {
@@ -475,13 +522,41 @@ const VkPushConstantRange tonemap_push_constant_range = {
     .size = sizeof(TonemapPushConstants)
 };
 
-// One set per frame in flight for the scene pass, plus one tonemap set.
-constexpr uint32_t MAX_DESCRIPTOR_SETS = NUM_FRAMES_IN_FLIGHT + 1;
+constexpr uint32_t BLOOM_SOURCE_BINDING = 0;
+
+const std::array bloom_desc_set_layout_bindings = {
+    VkDescriptorSetLayoutBinding{
+        .binding = BLOOM_SOURCE_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+    }
+};
+
+struct BloomPushConstants {
+    glm::vec2 source_texel_size;
+    glm::vec2 target_texel_size;
+    uint32_t karis_average = 0;
+    float upsample_weight = 0.0f;
+};
+
+const VkPushConstantRange bloom_push_constant_range = {
+    .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+    .offset = 0,
+    .size = sizeof(BloomPushConstants)
+};
+
+// One bloom set per pass source: the HDR image, then each bloom mip.
+constexpr uint32_t MAX_BLOOM_DESCRIPTOR_SETS = MAX_BLOOM_MIP_LEVELS + 1;
+
+// One set per frame in flight for the scene pass, one tonemap set and the bloom sets.
+constexpr uint32_t MAX_DESCRIPTOR_SETS = NUM_FRAMES_IN_FLIGHT + 1 + MAX_BLOOM_DESCRIPTOR_SETS;
 
 const std::array descriptor_pool_sizes = {
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = NUM_FRAMES_IN_FLIGHT },
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * NUM_FRAMES_IN_FLIGHT },
-    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1 }
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1 },
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1 + MAX_BLOOM_DESCRIPTOR_SETS }
 };
 
 constexpr uint32_t SKY_GRADIENT_CONSTANT_ID = 0;
@@ -552,9 +627,10 @@ private:
     vlk::Pipeline create_opaque_pipeline() const;
     vlk::Pipeline create_sky_pipeline() const;
     vlk::Pipeline create_tonemap_pipeline() const;
+    vlk::Pipeline create_bloom_pipeline(std::span<const uint32_t> spirv, bool premultiplied_alpha_blend) const;
     vlk::Buffer create_draw_buffer(uint32_t capacity) const;
     void write_descriptor_set(uint32_t frame_index) const;
-    void write_tonemap_descriptor_set() const;
+    void write_render_target_descriptor_sets() const;
     void upload_draw_data(std::span<const Draw> draws);
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset = 0);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
@@ -563,6 +639,7 @@ private:
                            VkDescriptorSet desc_set,
                            const FrameDesc& frame,
                            const vlk::Buffer* readback_buffer);
+    void record_bloom(const vlk::CommandBuffer& cmd_buffer) const;
 
     VkExtent2D window_extent_;
     SkyGradient sky_gradient_;
@@ -579,6 +656,10 @@ private:
     vlk::Swapchain vk_swapchain_;
     std::optional<vlk::Image> vk_depth_image_;
     std::optional<vlk::Image> vk_hdr_image_;
+    VkExtent2D bloom_base_extent_{};
+    uint32_t bloom_mip_levels_ = 0;
+    std::optional<vlk::Image> vk_bloom_image_;
+    vlk::Sampler vk_bloom_sampler_;
     vlk::DescriptorSetLayout vk_desc_set_layout_;
     vlk::PipelineLayout vk_scene_pipeline_layout_;
     vlk::Pipeline vk_opaque_pipeline_;
@@ -586,6 +667,10 @@ private:
     vlk::DescriptorSetLayout vk_tonemap_desc_set_layout_;
     vlk::PipelineLayout vk_tonemap_pipeline_layout_;
     vlk::Pipeline vk_tonemap_pipeline_;
+    vlk::DescriptorSetLayout vk_bloom_desc_set_layout_;
+    vlk::PipelineLayout vk_bloom_pipeline_layout_;
+    vlk::Pipeline vk_bloom_downsample_pipeline_;
+    vlk::Pipeline vk_bloom_upsample_pipeline_;
     std::vector<GpuMesh> meshes_;
     vlk::Buffer vk_material_buffer_;
     uint32_t material_count_ = 0;
@@ -597,6 +682,8 @@ private:
     vlk::DescriptorPool vk_descriptor_pool_;
     std::vector<VkDescriptorSet> vk_desc_sets_;
     VkDescriptorSet vk_tonemap_desc_set_;
+    // [0] reads the HDR image, [i + 1] bloom mip i.
+    std::vector<VkDescriptorSet> vk_bloom_desc_sets_;
     uint32_t frame_index_ = 0;
     bool swapchain_out_of_date_ = false;
 };
@@ -615,6 +702,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_memory_allocator_{ vk_instance_, vk_device_, VULKAN_API_VERSION },
     vk_surface_format_{ choose_swapchain_surface_format() },
     vk_swapchain_{ vk_device_, vk_surface_, vk_surface_format_, SWAPCHAIN_IMAGE_COUNT, window_extent_ },
+    vk_bloom_sampler_{ vk_device_, vlk::SamplerDesc{} },
     vk_desc_set_layout_{ vk_device_, desc_set_layout_bindings },
     vk_scene_pipeline_layout_{ vk_device_, vk_desc_set_layout_ },
     vk_opaque_pipeline_{ create_opaque_pipeline() },
@@ -622,6 +710,10 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_tonemap_desc_set_layout_{ vk_device_, tonemap_desc_set_layout_bindings },
     vk_tonemap_pipeline_layout_{ vk_device_, vk_tonemap_desc_set_layout_, std::span{ &tonemap_push_constant_range, 1 } },
     vk_tonemap_pipeline_{ create_tonemap_pipeline() },
+    vk_bloom_desc_set_layout_{ vk_device_, bloom_desc_set_layout_bindings },
+    vk_bloom_pipeline_layout_{ vk_device_, vk_bloom_desc_set_layout_, std::span{ &bloom_push_constant_range, 1 } },
+    vk_bloom_downsample_pipeline_{ create_bloom_pipeline(shaders::bloom_downsample_spv, false) },
+    vk_bloom_upsample_pipeline_{ create_bloom_pipeline(shaders::bloom_upsample_spv, true) },
     vk_material_buffer_{ vk_memory_allocator_,
                          MAX_MATERIALS * sizeof(GpuMaterial),
                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -629,10 +721,11 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_cmd_buffers_{ vk_cmd_pool_.allocate_command_buffers(NUM_FRAMES_IN_FLIGHT) },
     vk_descriptor_pool_{ vk_device_, MAX_DESCRIPTOR_SETS, descriptor_pool_sizes },
     vk_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_desc_set_layout_, NUM_FRAMES_IN_FLIGHT) },
-    vk_tonemap_desc_set_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_tonemap_desc_set_layout_, 1)[0] }
+    vk_tonemap_desc_set_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_tonemap_desc_set_layout_, 1)[0] },
+    vk_bloom_desc_sets_{ vk_descriptor_pool_.allocate_descriptor_sets(vk_bloom_desc_set_layout_, MAX_BLOOM_DESCRIPTOR_SETS) }
 {
     create_render_targets();
-    write_tonemap_descriptor_set();
+    write_render_target_descriptor_sets();
 
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
@@ -804,7 +897,7 @@ bool Renderer::Impl::recreate_swapchain() {
         return false;
     }
     create_render_targets();
-    write_tonemap_descriptor_set();
+    write_render_target_descriptor_sets();
 
     swapchain_out_of_date_ = false;
     return true;
@@ -823,6 +916,16 @@ void Renderer::Impl::create_render_targets() {
                           vk_swapchain_.get_extent(),
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT);
+
+    bloom_base_extent_ = bloom_base_extent(vk_swapchain_.get_extent());
+    bloom_mip_levels_ = bloom_mip_level_count(bloom_base_extent_);
+    vk_bloom_image_.emplace(vk_memory_allocator_,
+                            vk_device_,
+                            HDR_COLOR_FORMAT,
+                            bloom_base_extent_,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT,
+                            bloom_mip_levels_);
 }
 
 vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
@@ -897,6 +1000,20 @@ vlk::Pipeline Renderer::Impl::create_tonemap_pipeline() const {
              } };
 }
 
+vlk::Pipeline Renderer::Impl::create_bloom_pipeline(std::span<const uint32_t> spirv, bool premultiplied_alpha_blend) const {
+    const vlk::ShaderModule shader_module{ vk_device_, spirv };
+    const auto stages = make_shader_stages(shader_module);
+
+    return { vk_device_,
+             vk_bloom_pipeline_layout_,
+             vlk::GraphicsPipelineDesc{
+                 .stages = stages,
+                 .cull_mode = VK_CULL_MODE_NONE,
+                 .color_attachment_format = HDR_COLOR_FORMAT,
+                 .premultiplied_alpha_blend = premultiplied_alpha_blend
+             } };
+}
+
 vlk::Buffer Renderer::Impl::create_draw_buffer(uint32_t capacity) const {
     return { vk_memory_allocator_,
              capacity * sizeof(GpuDrawData),
@@ -951,22 +1068,56 @@ void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
     vkUpdateDescriptorSets(vk_device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 
-// The HDR image is recreated with the swapchain, after the device is idle, so no command buffer that
-// uses this set is still pending when it is updated.
-void Renderer::Impl::write_tonemap_descriptor_set() const {
-    const VkDescriptorImageInfo hdr_image_info = {
+// The render targets are recreated with the swapchain, after the device is idle, so no command buffer
+// that uses these sets is still pending when they are updated.
+void Renderer::Impl::write_render_target_descriptor_sets() const {
+    const auto sampled_image_info = [this](VkImageView view) {
+        return VkDescriptorImageInfo{
+            .sampler = vk_bloom_sampler_,
+            .imageView = view,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+        };
+    };
+
+    std::vector<VkDescriptorImageInfo> bloom_source_infos;
+    bloom_source_infos.push_back(sampled_image_info(vk_hdr_image_->get_view()));
+    for (uint32_t mip_level = 0; mip_level < bloom_mip_levels_; ++mip_level) {
+        bloom_source_infos.push_back(sampled_image_info(vk_bloom_image_->get_view(mip_level)));
+    }
+    const VkDescriptorImageInfo tonemap_hdr_info = {
         .imageView = vk_hdr_image_->get_view(),
         .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     };
-    const VkWriteDescriptorSet write = {
+    const VkDescriptorImageInfo tonemap_bloom_info = sampled_image_info(vk_bloom_image_->get_view(0));
+
+    std::vector<VkWriteDescriptorSet> writes;
+    for (auto [source, info] : std::views::enumerate(bloom_source_infos)) {
+        writes.push_back({
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = vk_bloom_desc_sets_[source],
+            .dstBinding = BLOOM_SOURCE_BINDING,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &info
+        });
+    }
+    writes.push_back({
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .dstSet = vk_tonemap_desc_set_,
         .dstBinding = HDR_IMAGE_BINDING,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-        .pImageInfo = &hdr_image_info
-    };
-    vkUpdateDescriptorSets(vk_device_, 1, &write, 0, nullptr);
+        .pImageInfo = &tonemap_hdr_info
+    });
+    writes.push_back({
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = vk_tonemap_desc_set_,
+        .dstBinding = BLOOM_IMAGE_BINDING,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .pImageInfo = &tonemap_bloom_info
+    });
+    vkUpdateDescriptorSets(vk_device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 
 // Must run after this frame's fence wait and before recording: the draw buffer and descriptor set
@@ -1024,10 +1175,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     cmd_buffer.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
-    VkViewport viewport = { 0.0f, 0.0f, static_cast<float>(frame_extent.width), static_cast<float>(frame_extent.height), 0.0f, 1.0f };
-    vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
-    VkRect2D scissor = { { 0, 0 }, frame_extent };
-    vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
+    set_viewport_and_scissor(cmd_buffer, frame_extent);
 
     // The HDR and depth images are shared by all frames in flight, so these barriers also order this
     // frame's writes after the previous frame's use: the tonemap pass reading HDR, the depth test.
@@ -1054,7 +1202,7 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     // The HDR image needs no clear: every pixel is written either by an opaque draw or by the sky.
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
-    cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), std::nullopt, vk_depth_image_->get_view(), clear_depth);
+    cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), VK_ATTACHMENT_LOAD_OP_DONT_CARE, vk_depth_image_->get_view(), clear_depth);
 
     cmd_buffer.bind_pipeline(vk_opaque_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_scene_pipeline_layout_, 0, 1, &desc_set, 0, nullptr);
@@ -1087,6 +1235,9 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
         .dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
     });
 
+    record_bloom(cmd_buffer);
+    set_viewport_and_scissor(cmd_buffer, frame_extent);
+
     transition_image_layout(cmd_buffer, {
         .image = image,
         .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1097,11 +1248,16 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
         .dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
     });
 
-    cmd_buffer.begin_rendering(frame_extent, image_view, std::nullopt);
+    cmd_buffer.begin_rendering(frame_extent, image_view, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
 
     cmd_buffer.bind_pipeline(vk_tonemap_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_tonemap_pipeline_layout_, 0, 1, &vk_tonemap_desc_set_, 0, nullptr);
-    const TonemapPushConstants tonemap_constants{ .exposure = frame.camera.exposure };
+    const TonemapPushConstants tonemap_constants{
+        .inverse_extent = texel_size(frame_extent),
+        .bloom_texel_size = texel_size(bloom_base_extent_),
+        .exposure = frame.camera.exposure,
+        .bloom_strength = frame.camera.bloom_strength
+    };
     vkCmdPushConstants(cmd_buffer, vk_tonemap_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tonemap_constants), &tonemap_constants);
     vkCmdDraw(cmd_buffer, 3, 1, 0, 0);
 
@@ -1123,6 +1279,85 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
     }
 
     cmd_buffer.end();
+}
+
+// Downsamples the HDR image into the bloom mips, then walks back up, blending each mip with the
+// upsampled mip below it. Every mip ends in SHADER_READ_ONLY_OPTIMAL, with mip 0 holding the result.
+void Renderer::Impl::record_bloom(const vlk::CommandBuffer& cmd_buffer) const {
+    // The bloom image is shared by the frames in flight, so this also orders this frame's writes after
+    // the previous frame's reads.
+    transition_image_layout(cmd_buffer, {
+        .image = *vk_bloom_image_,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .src_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dst_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+    });
+
+    const auto make_readable = [&](uint32_t mip_level) {
+        transition_image_layout(cmd_buffer, {
+            .image = *vk_bloom_image_,
+            .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+            .old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .new_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .src_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .dst_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            .dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            .base_mip_level = mip_level,
+            .mip_level_count = 1
+        });
+    };
+
+    const auto draw_pass = [&](const vlk::Pipeline& pipeline,
+                               uint32_t source_set,
+                               uint32_t target_mip_level,
+                               VkAttachmentLoadOp load_op,
+                               const BloomPushConstants& constants) {
+        const VkExtent2D target_extent = mip_extent(bloom_base_extent_, target_mip_level);
+        set_viewport_and_scissor(cmd_buffer, target_extent);
+        cmd_buffer.begin_rendering(target_extent, vk_bloom_image_->get_view(target_mip_level), load_op);
+        cmd_buffer.bind_pipeline(pipeline, VK_PIPELINE_BIND_POINT_GRAPHICS);
+        vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_bloom_pipeline_layout_, 0, 1, &vk_bloom_desc_sets_[source_set], 0, nullptr);
+        vkCmdPushConstants(cmd_buffer, vk_bloom_pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
+        vkCmdDraw(cmd_buffer, 3, 1, 0, 0);
+        cmd_buffer.end_rendering();
+    };
+
+    for (uint32_t mip_level = 0; mip_level < bloom_mip_levels_; ++mip_level) {
+        const VkExtent2D source_extent = mip_level == 0 ? vk_swapchain_.get_extent() : mip_extent(bloom_base_extent_, mip_level - 1);
+        draw_pass(vk_bloom_downsample_pipeline_, mip_level, mip_level, VK_ATTACHMENT_LOAD_OP_DONT_CARE, {
+            .source_texel_size = texel_size(source_extent),
+            .target_texel_size = texel_size(mip_extent(bloom_base_extent_, mip_level)),
+            .karis_average = mip_level == 0 ? 1u : 0u
+        });
+        make_readable(mip_level);
+    }
+
+    // The weight is the share of the levels below in the blend, so each mip becomes the average of
+    // itself and all smaller mips, and values stay within the half-float range.
+    for (uint32_t mip_level = bloom_mip_levels_ - 1; mip_level-- > 0;) {
+        transition_image_layout(cmd_buffer, {
+            .image = *vk_bloom_image_,
+            .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+            .old_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .src_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            .dst_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .base_mip_level = mip_level,
+            .mip_level_count = 1
+        });
+        const float levels_below = static_cast<float>(bloom_mip_levels_ - 1 - mip_level);
+        draw_pass(vk_bloom_upsample_pipeline_, mip_level + 2, mip_level, VK_ATTACHMENT_LOAD_OP_LOAD, {
+            .source_texel_size = texel_size(mip_extent(bloom_base_extent_, mip_level + 1)),
+            .target_texel_size = texel_size(mip_extent(bloom_base_extent_, mip_level)),
+            .upsample_weight = levels_below / (levels_below + 1.0f)
+        });
+        make_readable(mip_level);
+    }
 }
 
 Renderer::Renderer(const RendererDesc& desc) :

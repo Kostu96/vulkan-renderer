@@ -43,6 +43,10 @@ set_target_properties(samples-common PROPERTIES FOLDER samples)
 # <name>/reference-<n>.png. The update-<name>-references target rewrites one sample's images,
 # update-references all of them.
 set(SAMPLE_CAPTURE_SIZE --width 1200 --height 900)
+# Fails a test on validation and performance messages, printed as "[VKR][<types> | <severity>]: ...".
+# General messages come from the loader and describe the machine's Vulkan setup, such as stale layer
+# registrations left by other programs, so they are printed but do not fail a test.
+set(VULKAN_MESSAGE_FAILURE_REGEX "\\[VKR\\]\\[[A-Za-z+]*(Validation|Performance)")
 add_custom_target(update-references)
 set_target_properties(update-references PROPERTIES FOLDER samples)
 
@@ -71,7 +75,7 @@ function(add_sample name)
                     --screenshot ${CMAKE_CURRENT_BINARY_DIR}/test-output/$<CONFIG>/${test}.png
                     --compare ${reference}
         )
-        set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan debug callback")
+        set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION ${VULKAN_MESSAGE_FAILURE_REGEX})
 
         list(APPEND update_commands COMMAND ${name} ${capture_args} --screenshot ${reference})
     endforeach()

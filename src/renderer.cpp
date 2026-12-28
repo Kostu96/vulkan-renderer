@@ -26,7 +26,7 @@ namespace {
 
 constexpr uint32_t NUM_FRAMES_IN_FLIGHT = 2;
 constexpr uint32_t SWAPCHAIN_IMAGE_COUNT = 3;
-constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_4;
+constexpr uint32_t VULKAN_API_VERSION = VK_API_VERSION_1_3;
 constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
 constexpr VkFormat HDR_COLOR_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
@@ -635,7 +635,7 @@ vlk::PhysicalDevice Renderer::Impl::choose_physical_device_and_queue_family() {
         auto physical_device_extensions = physical_device.get_extension_properties();
         auto queue_family_props = physical_device.get_queue_family_properties();
 
-        bool is_suitable = (physical_device_props.apiVersion >= VK_API_VERSION_1_3);
+        bool is_suitable = (physical_device_props.apiVersion >= VULKAN_API_VERSION);
 
         bool has_graphics_capable_queue = false;
         for (auto [idx, queue_family] : std::views::enumerate(queue_family_props)) {

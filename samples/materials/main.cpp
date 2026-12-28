@@ -83,6 +83,7 @@ public:
                 .near_plane = 0.1f
             },
             .sun = { .direction = { 0.5f, 0.6f, -0.6f }, .intensity = 3.0f },
+            .sky = { .zenith_radiance = { 0.05f, 0.10f, 0.25f }, .horizon_radiance = { 0.25f, 0.28f, 0.32f } },
             .draws = draws_
         };
     }

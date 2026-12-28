@@ -1,4 +1,5 @@
 import frame_uniforms;
+import sky_lighting;
 
 struct VertexInput {
     float3 position;
@@ -115,7 +116,10 @@ float4 frag_main(VertexOutput input) : SV_Target {
                                * fresnel_schlick(v_dot_h, f0);
     const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l;
 
-    const float3 sky = (diffuse_color + ambient_specular_reflectance(f0, roughness, n_dot_v)) * frame.sky_radiance;
+    // The specular lobe sees the sky and ground fully blurred, as if every surface were rough.
+    const float3 r = reflect(-v, n);
+    const float3 ambient_diffuse = diffuse_brdf * ambient_irradiance(n);
+    const float3 ambient_specular = ambient_specular_reflectance(f0, roughness, n_dot_v) * ambient_irradiance(r) / PI;
 
-    return float4(sun + sky, 1.0);
+    return float4(sun + ambient_diffuse + ambient_specular, 1.0);
 }

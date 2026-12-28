@@ -39,6 +39,7 @@ struct Options {
     std::optional<int> frame_limit;
     std::optional<std::filesystem::path> screenshot_path;
     std::optional<std::filesystem::path> reference_path;
+    std::optional<vkr::SkyGradient> sky_gradient;
 
     bool captures() const noexcept { return screenshot_path || reference_path; }
 };
@@ -52,6 +53,20 @@ int parse_positive_int(std::string_view option, std::string_view text) {
     }
 
     return value;
+}
+
+vkr::SkyGradient parse_sky_gradient(std::string_view option, std::string_view text) {
+    if (text == "cubic") {
+        return vkr::SkyGradient::Cubic;
+    }
+    if (text == "square-root") {
+        return vkr::SkyGradient::SquareRoot;
+    }
+    if (text == "linear") {
+        return vkr::SkyGradient::Linear;
+    }
+
+    throw std::invalid_argument{ std::format("{} expects cubic, square-root or linear, got '{}'.", option, text) };
 }
 
 Options parse_options(int argc, char* argv[]) {
@@ -79,6 +94,9 @@ Options parse_options(int argc, char* argv[]) {
         }
         else if (option == "--compare") {
             options.reference_path = samples::path_from_utf8(next_value());
+        }
+        else if (option == "--sky-gradient") {
+            options.sky_gradient = parse_sky_gradient(option, next_value());
         }
         else {
             throw std::invalid_argument{ std::format("Unknown argument '{}'.", option) };
@@ -152,6 +170,9 @@ App* create_app(const Options& options) {
         .enable_validation = true
 #endif
     };
+    if (options.sky_gradient) {
+        desc.sky_gradient = *options.sky_gradient;
+    }
     vkr::Renderer renderer{ desc };
     auto sample = samples::create_sample(renderer);
 
@@ -174,7 +195,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         options = parse_options(argc, argv);
     }
     catch (const std::invalid_argument& e) {
-        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--frames <n> [--screenshot <png>] [--compare <png>]]",
+        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--sky-gradient cubic|square-root|linear] [--frames <n> [--screenshot <png>] [--compare <png>]]",
                      e.what(), argv[0]);
         return SDL_APP_FAILURE;
     }

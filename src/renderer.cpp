@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <numbers>
 #include <optional>
 #include <print>
 #include <ranges>
@@ -182,11 +183,87 @@ glm::mat4 make_projection(const Camera& camera, VkExtent2D extent) {
 // Matches the std140 layout of FrameUniforms in the shader: each float3 starts on a 16-byte boundary.
 struct FrameUniforms {
     glm::mat4 view_projection;
+    glm::mat4 inverse_view_projection;
     alignas(16) glm::vec3 camera_position;
     alignas(16) glm::vec3 sun_direction;
     alignas(16) glm::vec3 sun_irradiance;
-    alignas(16) glm::vec3 sky_radiance;
+    alignas(16) glm::vec3 sky_zenith_radiance;
+    alignas(16) glm::vec3 sky_horizon_radiance;
+    alignas(16) glm::vec3 ground_radiance;
+    alignas(16) glm::vec3 ambient_irradiance_up;
+    alignas(16) glm::vec3 ambient_irradiance_side;
+    alignas(16) glm::vec3 ambient_irradiance_down;
 };
+
+// Must match sky_gradient() in shaders/modules/sky_lighting.slang.
+double sky_gradient(SkyGradient gradient, double z) {
+    switch (gradient) {
+    case SkyGradient::SquareRoot:
+        return std::sqrt(z);
+    case SkyGradient::Linear:
+        return z;
+    case SkyGradient::Cubic:
+        break;
+    }
+
+    const double below_zenith = 1.0 - z;
+    return 1.0 - below_zenith * below_zenith * below_zenith;
+}
+
+// A sky with radiance horizon + (zenith - horizon) * t(z), z = sin(elevation), gives a surface facing up
+// the irradiance pi * (horizon + (zenith - horizon) * up) and a surface facing sideways the irradiance
+// pi * (horizon / 2 + (zenith - horizon) * side), where
+//   up = 2 * integral of t(z) * z dz over [0, 1]
+//   side = 2 / pi * integral of t(z) * sqrt(1 - z^2) dz over [0, 1].
+struct SkyGradientIntegrals {
+    float up;
+    float side;
+};
+
+SkyGradientIntegrals integrate_sky_gradient(SkyGradient gradient) {
+    constexpr int steps = 4096;
+    double up = 0.0;
+    double side = 0.0;
+    for (int step = 0; step < steps; ++step) {
+        const double z = (step + 0.5) / steps;
+        const double t = sky_gradient(gradient, z);
+        up += t * z;
+        side += t * std::sqrt(1.0 - z * z);
+    }
+
+    return { .up = static_cast<float>(2.0 * up / steps),
+             .side = static_cast<float>(2.0 / std::numbers::pi * side / steps) };
+}
+
+FrameUniforms make_frame_uniforms(const FrameDesc& frame, VkExtent2D extent, SkyGradientIntegrals sky_integrals) {
+    constexpr float pi = std::numbers::pi_v<float>;
+    const Sky& sky = frame.sky;
+    const glm::vec3 sun_direction = glm::normalize(frame.sun.direction);
+    const glm::vec3 sun_irradiance = frame.sun.color * frame.sun.intensity;
+
+    const glm::vec3 sky_gradient_range = sky.zenith_radiance - sky.horizon_radiance;
+    const glm::vec3 sky_irradiance_up = pi * (sky.horizon_radiance + sky_gradient_range * sky_integrals.up);
+    const glm::vec3 sky_irradiance_side = pi * (0.5f * sky.horizon_radiance + sky_gradient_range * sky_integrals.side);
+
+    // The ground is lit by the whole sky and, as long as there are no shadows, by the sun everywhere.
+    const glm::vec3 ground_irradiance = sky_irradiance_up + sun_irradiance * std::max(-sun_direction.z, 0.0f);
+    const glm::vec3 ground_radiance = sky.ground_albedo * ground_irradiance / pi;
+
+    const glm::mat4 view_projection = make_projection(frame.camera, extent) * frame.camera.view;
+    return {
+        .view_projection = view_projection,
+        .inverse_view_projection = glm::inverse(view_projection),
+        .camera_position = glm::vec3{ glm::inverse(frame.camera.view)[3] },
+        .sun_direction = sun_direction,
+        .sun_irradiance = sun_irradiance,
+        .sky_zenith_radiance = sky.zenith_radiance,
+        .sky_horizon_radiance = sky.horizon_radiance,
+        .ground_radiance = ground_radiance,
+        .ambient_irradiance_up = sky_irradiance_up,
+        .ambient_irradiance_side = sky_irradiance_side + 0.5f * pi * ground_radiance,
+        .ambient_irradiance_down = pi * ground_radiance
+    };
+}
 
 // GpuDrawData and GpuMaterial match the std430 layouts of DrawData and Material in the shader: a
 // struct's array stride is rounded up to its largest member alignment, 16 bytes for float3/float4x4.
@@ -258,7 +335,25 @@ const std::array descriptor_pool_sizes = {
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1 }
 };
 
-std::array<VkPipelineShaderStageCreateInfo, 2> make_shader_stages(VkShaderModule shader_module) {
+constexpr uint32_t SKY_GRADIENT_CONSTANT_ID = 0;
+
+// The VkSpecializationInfo from info() points into this object, which must stay alive until the
+// pipeline is created.
+struct SkyGradientSpecialization {
+    int32_t sky_gradient;
+    VkSpecializationMapEntry entry{
+        .constantID = SKY_GRADIENT_CONSTANT_ID,
+        .offset = 0,
+        .size = sizeof(int32_t)
+    };
+
+    VkSpecializationInfo info() const noexcept {
+        return { .mapEntryCount = 1, .pMapEntries = &entry, .dataSize = sizeof(sky_gradient), .pData = &sky_gradient };
+    }
+};
+
+std::array<VkPipelineShaderStageCreateInfo, 2> make_shader_stages(VkShaderModule shader_module,
+                                                                  const VkSpecializationInfo* fragment_specialization = nullptr) {
     return {
         VkPipelineShaderStageCreateInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -270,7 +365,8 @@ std::array<VkPipelineShaderStageCreateInfo, 2> make_shader_stages(VkShaderModule
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
             .module = shader_module,
-            .pName = "frag_main"
+            .pName = "frag_main",
+            .pSpecializationInfo = fragment_specialization
         }
     };
 }
@@ -322,6 +418,8 @@ private:
                            const vlk::Buffer* readback_buffer);
 
     VkExtent2D window_extent_;
+    SkyGradient sky_gradient_;
+    SkyGradientIntegrals sky_gradient_integrals_;
     vlk::Instance vk_instance_;
     vlk::Surface vk_surface_;
     uint32_t vk_queue_family_index_;
@@ -356,6 +454,8 @@ private:
 
 Renderer::Impl::Impl(const RendererDesc& desc) :
     window_extent_{ desc.extent.x, desc.extent.y },
+    sky_gradient_{ desc.sky_gradient },
+    sky_gradient_integrals_{ integrate_sky_gradient(desc.sky_gradient) },
     vk_instance_{ create_instance(desc) },
     vk_surface_{ vk_instance_, desc.window },
     vk_device_{ create_device() },
@@ -499,14 +599,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
                       frame,
                       readback_buffer ? &*readback_buffer : nullptr);
 
-    const glm::mat4 projection = make_projection(frame.camera, vk_swapchain_.get_extent());
-    const FrameUniforms uniforms{
-        .view_projection = projection * frame.camera.view,
-        .camera_position = glm::vec3{ glm::inverse(frame.camera.view)[3] },
-        .sun_direction = glm::normalize(frame.sun.direction),
-        .sun_irradiance = frame.sun.color * frame.sun.intensity,
-        .sky_radiance = frame.sky_radiance
-    };
+    const FrameUniforms uniforms = make_frame_uniforms(frame, extent, sky_gradient_integrals_);
     vk_uniform_buffers_[frame_index_].copy_memory_to_allocation(&uniforms, sizeof(FrameUniforms));
 
     vk_draw_fences_[frame_index_].reset();
@@ -641,7 +734,9 @@ void Renderer::Impl::create_render_targets() {
 
 vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
     const vlk::ShaderModule shader_module{ vk_device_, shaders::opaque_spv };
-    const auto stages = make_shader_stages(shader_module);
+    const SkyGradientSpecialization specialization{ static_cast<int32_t>(sky_gradient_) };
+    const VkSpecializationInfo specialization_info = specialization.info();
+    const auto stages = make_shader_stages(shader_module, &specialization_info);
 
     const VkVertexInputBindingDescription vertex_binding_description = {
         .binding = 0,
@@ -680,7 +775,9 @@ vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
 // depth.
 vlk::Pipeline Renderer::Impl::create_sky_pipeline() const {
     const vlk::ShaderModule shader_module{ vk_device_, shaders::sky_spv };
-    const auto stages = make_shader_stages(shader_module);
+    const SkyGradientSpecialization specialization{ static_cast<int32_t>(sky_gradient_) };
+    const VkSpecializationInfo specialization_info = specialization.info();
+    const auto stages = make_shader_stages(shader_module, &specialization_info);
 
     return { vk_device_,
              vk_desc_set_layout_,

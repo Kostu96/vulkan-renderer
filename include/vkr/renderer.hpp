@@ -71,6 +71,9 @@ struct CelestialLight {
     float glow_angular_radius = glm::radians(10.0f);
     // Whether objects block this light from the surfaces behind them.
     bool casts_shadows = false;
+    // How far from the camera shadows reach. A shorter distance spreads the shadow map over less of the
+    // scene, so nearby shadows get sharper.
+    float shadow_distance = 60.0f;
 };
 
 // The sky blends from the horizon color to the zenith color with elevation; it lights the scene and
@@ -109,6 +112,8 @@ struct RendererDesc {
     WindowHandle window;
     glm::uvec2 extent{ 0, 0 };
     SkyGradient sky_gradient = SkyGradient::Cubic;
+    // Width and height of the shadow map in texels.
+    std::uint32_t shadow_map_size = 2048;
     bool enable_validation = false;
 };
 

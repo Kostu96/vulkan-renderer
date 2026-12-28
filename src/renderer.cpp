@@ -44,12 +44,10 @@ constexpr uint32_t MAX_BLOOM_MIP_LEVELS = 16;
 // Shadow map depth is linear in an orthographic projection, so 16 bits resolve about 1.5 cm over a
 // 1 km deep view.
 constexpr VkFormat SHADOW_MAP_FORMAT = VK_FORMAT_D16_UNORM;
-constexpr uint32_t SHADOW_MAP_RESOLUTION = 2048;
 constexpr float SHADOW_MAP_CLEAR_DEPTH = 1.0f;
 // Must match MAX_SHADOW_VIEWS in shaders/modules/frame_uniforms.slang.
 constexpr uint32_t MAX_SHADOW_VIEWS = 4;
 constexpr uint32_t SUN_CASCADE_COUNT = 1;
-constexpr float SUN_SHADOW_DISTANCE = 60.0f;
 // A surface's own depth in the shadow map is quantized and filtered over several texels, so without a
 // margin half of it shadows itself (acne). The shadow pass pushes depth away from the light by the
 // constant (in D16 steps) plus the slope factor times the polygon's depth slope, which grows as the
@@ -399,7 +397,11 @@ struct ShadowViews {
 // from the near plane to shadow_distance. The sphere's size depends only on the lens, not on where the
 // camera looks, and its center moves in whole shadow map texels, so a shadow's edge stays on the same
 // texels while the camera moves or turns.
-GpuShadowView fit_directional_shadow_view(const Camera& camera, VkExtent2D extent, glm::vec3 light_direction, float shadow_distance) {
+GpuShadowView fit_directional_shadow_view(const Camera& camera,
+                                          VkExtent2D extent,
+                                          glm::vec3 light_direction,
+                                          float shadow_distance,
+                                          uint32_t shadow_map_size) {
     const float near_distance = camera.near_plane;
     const float far_distance = shadow_distance;
     const float tan_half_fov = std::tan(camera.vertical_fov_radians * 0.5f);
@@ -420,7 +422,7 @@ GpuShadowView fit_directional_shadow_view(const Camera& camera, VkExtent2D exten
     const glm::vec3 up = std::abs(light_direction.z) < 0.99f ? glm::vec3{ 0.0f, 0.0f, 1.0f } : glm::vec3{ 0.0f, 1.0f, 0.0f };
     const glm::mat4 light_rotation = glm::lookAt(glm::vec3{ 0.0f }, light_direction, up);
 
-    const float texel_size = 2.0f * radius / static_cast<float>(SHADOW_MAP_RESOLUTION);
+    const float texel_size = 2.0f * radius / static_cast<float>(shadow_map_size);
     glm::vec3 light_space_center = light_rotation * glm::vec4{ center, 1.0f };
     light_space_center.x = std::floor(light_space_center.x / texel_size) * texel_size;
     light_space_center.y = std::floor(light_space_center.y / texel_size) * texel_size;
@@ -434,10 +436,11 @@ GpuShadowView fit_directional_shadow_view(const Camera& camera, VkExtent2D exten
     return { .view_projection = projection * light_view, .normal_offset = SHADOW_NORMAL_OFFSET_TEXELS * texel_size };
 }
 
-ShadowViews make_shadow_views(const FrameDesc& frame, VkExtent2D extent) {
+ShadowViews make_shadow_views(const FrameDesc& frame, VkExtent2D extent, uint32_t shadow_map_size) {
     ShadowViews views;
     if (frame.sun.casts_shadows) {
-        views.views[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(frame.sun.light.direction), SUN_SHADOW_DISTANCE);
+        const CelestialLight& sun = frame.sun;
+        views.views[0] = fit_directional_shadow_view(frame.camera, extent, glm::normalize(sun.light.direction), sun.shadow_distance, shadow_map_size);
         views.count = SUN_CASCADE_COUNT;
         views.sun_cascade_count = SUN_CASCADE_COUNT;
     }
@@ -794,6 +797,7 @@ private:
 
     VkExtent2D window_extent_;
     SkyGradient sky_gradient_;
+    uint32_t shadow_map_size_;
     SkyGradientIntegrals sky_gradient_integrals_;
     vlk::Instance vk_instance_;
     vlk::Surface vk_surface_;
@@ -847,6 +851,7 @@ private:
 Renderer::Impl::Impl(const RendererDesc& desc) :
     window_extent_{ desc.extent.x, desc.extent.y },
     sky_gradient_{ desc.sky_gradient },
+    shadow_map_size_{ desc.shadow_map_size },
     sky_gradient_integrals_{ integrate_sky_gradient(desc.sky_gradient) },
     vk_instance_{ create_instance(desc) },
     vk_surface_{ vk_instance_, desc.window },
@@ -862,7 +867,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_shadow_map_{ vk_memory_allocator_,
                     vk_device_,
                     SHADOW_MAP_FORMAT,
-                    { SHADOW_MAP_RESOLUTION, SHADOW_MAP_RESOLUTION },
+                    { shadow_map_size_, shadow_map_size_ },
                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                     VK_IMAGE_ASPECT_DEPTH_BIT,
                     1,
@@ -1006,7 +1011,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
                                 VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
     }
 
-    const ShadowViews shadow_views = make_shadow_views(frame, extent);
+    const ShadowViews shadow_views = make_shadow_views(frame, extent, shadow_map_size_);
 
     const auto& current_cmd_buffer = vk_cmd_buffers_[frame_index_];
     record_cmd_buffer(current_cmd_buffer,
@@ -1481,7 +1486,7 @@ void Renderer::Impl::record_shadow_pass(const vlk::CommandBuffer& cmd_buffer,
         .dst_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
     });
 
-    const VkExtent2D shadow_map_extent = { SHADOW_MAP_RESOLUTION, SHADOW_MAP_RESOLUTION };
+    const VkExtent2D shadow_map_extent = { shadow_map_size_, shadow_map_size_ };
     set_viewport_and_scissor(cmd_buffer, shadow_map_extent);
     cmd_buffer.bind_pipeline(vk_shadow_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_shadow_pipeline_layout_, 0, 1, &desc_set, 0, nullptr);

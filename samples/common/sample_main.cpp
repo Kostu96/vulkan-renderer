@@ -29,7 +29,7 @@ constexpr float CAPTURE_TIME_STEP_SECONDS = 1.0f / 60.0f;
 // comparison accepts small channel differences and a small share of differing pixels. Lavapipe differs
 // from the GPU that rendered the references by at most 1.
 constexpr int CHANNEL_TOLERANCE = 4;
-constexpr double MAX_DIFFERING_PIXEL_FRACTION = 0.001;
+constexpr double MAX_DIFFERING_PIXEL_FRACTION = 0.0001;
 
 constexpr std::size_t RGBA_CHANNELS = 4;
 

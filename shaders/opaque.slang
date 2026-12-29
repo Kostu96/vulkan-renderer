@@ -25,12 +25,24 @@ static const float PI = 3.14159265359;
 static const float DIELECTRIC_F0 = 0.04;
 // Keeps alpha^2 representable and the sun's highlight wider than a pixel.
 static const float MIN_ROUGHNESS = 0.045;
+// Keeps a local light's irradiance finite on surfaces touching it.
+static const float MIN_LIGHT_DISTANCE_SQUARED = 0.01 * 0.01;
 
 [[vk::binding(2, 0)]]
 StructuredBuffer<Material> materials;
 
 [[vk::binding(3, 0)]]
 Sampler2DArrayShadow shadow_map;
+
+struct LocalLight {
+    float3 position;
+    float inverse_range_squared;
+    // Color times intensity.
+    float3 intensity;
+};
+
+[[vk::binding(4, 0)]]
+StructuredBuffer<LocalLight> local_lights;
 
 // Percentage-closer filtering with a 5x5 texel tent, from 3x3 hardware comparisons that each blend 2x2
 // texels: the taps' offsets and weights depend on where the lookup lies within its texel, so the summed
@@ -170,6 +182,26 @@ float3 direct_lighting(Surface surface, float3 l, float3 irradiance) {
     return (diffuse_brdf + specular_brdf) * irradiance * n_dot_l;
 }
 
+// Inverse-square falloff windowed to reach 0 at the light's range (Karis 2013, "Real Shading in Unreal
+// Engine 4"): almost physical near the light, smooth at the edge.
+float3 local_light_irradiance(LocalLight light, float distance_squared) {
+    const float range_fraction_squared = distance_squared * light.inverse_range_squared;
+    const float window = saturate(1.0 - range_fraction_squared * range_fraction_squared);
+    return light.intensity * (window * window) / distance_squared;
+}
+
+float3 local_lighting(Surface surface, float3 world_position) {
+    float3 radiance = float3(0.0);
+    for (uint i = 0; i < frame.local_light_count; ++i) {
+        const LocalLight light = local_lights[i];
+        const float3 to_light = light.position - world_position;
+        const float distance_squared = max(dot(to_light, to_light), MIN_LIGHT_DISTANCE_SQUARED);
+        const float3 l = to_light * rsqrt(distance_squared);
+        radiance += direct_lighting(surface, l, local_light_irradiance(light, distance_squared));
+    }
+    return radiance;
+}
+
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID) {
     const DrawData draw = draws[draw_index];
@@ -206,5 +238,7 @@ float4 frag_main(VertexOutput input) : SV_Target {
     const float3 ambient_specular = ambient_specular_reflectance(surface.f0, roughness, surface.n_dot_v)
                                   * ambient_specular_radiance(reflect(-surface.view, surface.normal), surface.alpha);
 
-    return float4(sun + ambient_diffuse + ambient_specular, 1.0);
+    const float3 local = local_lighting(surface, input.world_position);
+
+    return float4(sun + local + ambient_diffuse + ambient_specular, 1.0);
 }

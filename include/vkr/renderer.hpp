@@ -76,6 +76,18 @@ struct CelestialLight {
     float shadow_distance = 60.0f;
 };
 
+// A light shining equally in all directions from a point. Like a real one, it lights a surface with
+// intensity / distance^2, but it fades smoothly to nothing at its range, so it stops where the scene
+// needs it to.
+struct PointLight {
+    glm::vec3 position{ 0.0f };
+    glm::vec3 color{ 1.0f };
+    // Irradiance on a surface 1 m away, facing the light.
+    float intensity = 1.0f;
+    // Must be greater than 0.
+    float range = 10.0f;
+};
+
 // The sky blends from the horizon color to the zenith color with elevation; it lights the scene and
 // fills the background. The ground below the horizon reflects the sun and the sky.
 struct Sky {
@@ -99,6 +111,8 @@ struct FrameDesc {
     CelestialLight sun;
     Sky sky;
     std::span<const Draw> draws;
+    // At most 64.
+    std::span<const PointLight> point_lights;
 };
 
 // 8-bit RGBA pixels as presented (sRGB-encoded), rows from top to bottom.

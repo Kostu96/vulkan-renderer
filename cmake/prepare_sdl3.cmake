@@ -4,8 +4,7 @@
 # Without it, the samples build SDL from source in each configuration.
 include(${CMAKE_CURRENT_LIST_DIR}/sdl3.cmake)
 
-set(root ${CMAKE_CURRENT_LIST_DIR}/..)
-cmake_path(NORMAL_PATH root)
+cmake_path(GET CMAKE_CURRENT_LIST_DIR PARENT_PATH root)
 set(install_dir ${root}/build/sdl3)
 set(work_dir ${root}/build/sdl3-prepare)
 

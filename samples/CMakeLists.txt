@@ -14,6 +14,7 @@ if(NOT TARGET SDL3::SDL3)
             EXCLUDE_FROM_ALL
             GIT_REPOSITORY "https://github.com/libsdl-org/SDL.git"
             GIT_TAG "release-3.4.22"
+            GIT_SHALLOW TRUE
             FIND_PACKAGE_ARGS 3.4.0
         )
         FetchContent_MakeAvailable(SDL3)

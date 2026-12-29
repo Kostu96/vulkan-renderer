@@ -37,6 +37,17 @@ jobs:
       - name: Show the Vulkan device
         run: '& "$env:VULKAN_SDK\Bin\vulkaninfoSDK.exe" --summary'
 
+      - name: Restore SDL
+        id: sdl-cache
+        uses: actions/cache@v6
+        with:
+          path: build/sdl3
+          key: sdl3-${{ runner.os }}-${{ hashFiles('cmake/sdl3.cmake', 'cmake/prepare_sdl3.cmake') }}
+
+      - name: Prepare SDL
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: cmake -P cmake/prepare_sdl3.cmake
+
       - name: Configure
         run: cmake --preset default
 

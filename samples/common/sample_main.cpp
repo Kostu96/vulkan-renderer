@@ -37,6 +37,7 @@ struct Options {
     int window_width = 1440;
     int window_height = 900;
     std::optional<int> frame_limit;
+    std::optional<int> warmup_frames;
     std::optional<std::filesystem::path> screenshot_path;
     std::optional<std::filesystem::path> reference_path;
     std::optional<vkr::SkyGradient> sky_gradient;
@@ -45,15 +46,19 @@ struct Options {
     bool captures() const noexcept { return screenshot_path || reference_path; }
 };
 
-int parse_positive_int(std::string_view option, std::string_view text) {
+int parse_int(std::string_view option, std::string_view text, int minimum) {
     int value = 0;
     const char* const end = text.data() + text.size();
     const auto [parsed_end, error] = std::from_chars(text.data(), end, value);
-    if (error != std::errc{} || parsed_end != end || value <= 0) {
-        throw std::invalid_argument{ std::format("{} expects a positive integer, got '{}'.", option, text) };
+    if (error != std::errc{} || parsed_end != end || value < minimum) {
+        throw std::invalid_argument{ std::format("{} expects an integer of at least {}, got '{}'.", option, minimum, text) };
     }
 
     return value;
+}
+
+int parse_positive_int(std::string_view option, std::string_view text) {
+    return parse_int(option, text, 1);
 }
 
 vkr::SkyGradient parse_sky_gradient(std::string_view option, std::string_view text) {
@@ -90,6 +95,9 @@ Options parse_options(int argc, char* argv[]) {
         else if (option == "--frames") {
             options.frame_limit = parse_positive_int(option, next_value());
         }
+        else if (option == "--warmup-frames") {
+            options.warmup_frames = parse_int(option, next_value(), 0);
+        }
         else if (option == "--screenshot") {
             options.screenshot_path = samples::path_from_utf8(next_value());
         }
@@ -109,6 +117,9 @@ Options parse_options(int argc, char* argv[]) {
 
     if (options.captures() && !options.frame_limit) {
         throw std::invalid_argument{ "--screenshot and --compare capture the last frame, so they need --frames." };
+    }
+    if (options.warmup_frames && !options.captures()) {
+        throw std::invalid_argument{ "--warmup-frames skips to the captured frame, so it needs --screenshot or --compare." };
     }
 
     return options;
@@ -159,9 +170,18 @@ struct App {
     std::unique_ptr<samples::Sample> sample;
     Options options;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
-    int frames_rendered = 0;
+    int frame_index = 0;
     bool minimized = false;
 };
+
+// Every frame's scene depends only on its time, so a capture can skip the frames before its warm-up.
+int first_frame_index(const Options& options) {
+    if (!options.warmup_frames) {
+        return 0;
+    }
+
+    return std::max(0, *options.frame_limit - 1 - *options.warmup_frames);
+}
 
 App* create_app(const Options& options) {
     auto window = samples::create_window(samples::sample_title(), options.window_width, options.window_height);
@@ -183,12 +203,14 @@ App* create_app(const Options& options) {
     vkr::Renderer renderer{ desc };
     auto sample = samples::create_sample(renderer);
 
-    return new App{ std::move(window), std::move(renderer), std::move(sample), options };
+    App* app = new App{ std::move(window), std::move(renderer), std::move(sample), options };
+    app->frame_index = first_frame_index(options);
+    return app;
 }
 
 float frame_time_seconds(const App& app) {
     if (app.options.captures()) {
-        return static_cast<float>(app.frames_rendered) * CAPTURE_TIME_STEP_SECONDS;
+        return static_cast<float>(app.frame_index) * CAPTURE_TIME_STEP_SECONDS;
     }
 
     return std::chrono::duration<float>(std::chrono::steady_clock::now() - app.start_time).count();
@@ -202,7 +224,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         options = parse_options(argc, argv);
     }
     catch (const std::invalid_argument& e) {
-        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--sky-gradient cubic|square-root|linear] [--shadow-map-size <n>] [--frames <n> [--screenshot <png>] [--compare <png>]]",
+        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--sky-gradient cubic|square-root|linear] [--shadow-map-size <n>] [--frames <n> [--warmup-frames <n>] [--screenshot <png>] [--compare <png>]]",
                      e.what(), argv[0]);
         return SDL_APP_FAILURE;
     }
@@ -252,7 +274,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         return SDL_APP_CONTINUE;
     }
 
-    const bool is_last_frame = app->options.frame_limit && app->frames_rendered + 1 >= *app->options.frame_limit;
+    const bool is_last_frame = app->options.frame_limit && app->frame_index + 1 >= *app->options.frame_limit;
     try {
         const vkr::FrameDesc frame = app->sample->build_frame(frame_time_seconds(*app));
         if (is_last_frame && app->options.captures()) {
@@ -269,7 +291,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         return SDL_APP_FAILURE;
     }
 
-    ++app->frames_rendered;
+    ++app->frame_index;
     return is_last_frame ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 

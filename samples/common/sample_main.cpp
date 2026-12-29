@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <print>
@@ -27,8 +28,12 @@ constexpr float CAPTURE_TIME_STEP_SECONDS = 1.0f / 60.0f;
 
 // Drivers round shading slightly differently and may rasterize silhouette pixels differently, so a
 // comparison accepts small channel differences and a small share of differing pixels. Lavapipe differs
-// from the GPU that rendered the references by at most 1.
+// from the GPU that rendered the references by at most 1, except on edges: there drivers may cover one
+// MSAA sample more or less, which shifts a whole row of an almost horizontal edge. Where the reference's
+// 3x3 neighbourhood spans more than EDGE_CONTRAST in a channel, a pixel is therefore compared with the
+// range the neighbourhood covers instead of with the reference pixel.
 constexpr int CHANNEL_TOLERANCE = 4;
+constexpr int EDGE_CONTRAST = 16;
 constexpr double MAX_DIFFERING_PIXEL_FRACTION = 0.0001;
 
 constexpr std::size_t RGBA_CHANNELS = 4;
@@ -129,6 +134,39 @@ Options parse_options(int argc, char* argv[]) {
     return options;
 }
 
+int channel_at(const vkr::CapturedImage& image, uint32_t x, uint32_t y, std::size_t channel) {
+    return image.pixels[(static_cast<std::size_t>(y) * image.extent.x + x) * RGBA_CHANNELS + channel];
+}
+
+int pixel_difference(const vkr::CapturedImage& image, const vkr::CapturedImage& reference, glm::uvec2 pixel) {
+    int direct_difference = 0;
+    for (std::size_t channel = 0; channel < RGBA_CHANNELS; ++channel) {
+        direct_difference = std::max(direct_difference, std::abs(channel_at(image, pixel.x, pixel.y, channel) - channel_at(reference, pixel.x, pixel.y, channel)));
+    }
+    // The neighbourhood contains the reference pixel, so it can only lower a difference.
+    if (direct_difference <= CHANNEL_TOLERANCE) {
+        return direct_difference;
+    }
+
+    bool on_edge = false;
+    int neighbourhood_difference = 0;
+    for (std::size_t channel = 0; channel < RGBA_CHANNELS; ++channel) {
+        int low = std::numeric_limits<int>::max();
+        int high = std::numeric_limits<int>::min();
+        for (uint32_t y = pixel.y > 0 ? pixel.y - 1 : 0; y <= std::min(pixel.y + 1, reference.extent.y - 1); ++y) {
+            for (uint32_t x = pixel.x > 0 ? pixel.x - 1 : 0; x <= std::min(pixel.x + 1, reference.extent.x - 1); ++x) {
+                low = std::min(low, channel_at(reference, x, y, channel));
+                high = std::max(high, channel_at(reference, x, y, channel));
+            }
+        }
+
+        const int value = channel_at(image, pixel.x, pixel.y, channel);
+        on_edge = on_edge || high - low > EDGE_CONTRAST;
+        neighbourhood_difference = std::max({ neighbourhood_difference, low - value, value - high });
+    }
+    return on_edge ? neighbourhood_difference : direct_difference;
+}
+
 bool matches_reference(const vkr::CapturedImage& image, const std::filesystem::path& reference_path) {
     const vkr::CapturedImage reference = samples::read_png(reference_path);
     if (reference.extent != image.extent) {
@@ -139,14 +177,13 @@ bool matches_reference(const vkr::CapturedImage& image, const std::filesystem::p
 
     std::size_t differing_pixels = 0;
     int largest_difference = 0;
-    for (std::size_t pixel = 0; pixel < image.pixels.size(); pixel += RGBA_CHANNELS) {
-        int pixel_difference = 0;
-        for (std::size_t channel = pixel; channel < pixel + RGBA_CHANNELS; ++channel) {
-            pixel_difference = std::max(pixel_difference, std::abs(image.pixels[channel] - reference.pixels[channel]));
-        }
-        largest_difference = std::max(largest_difference, pixel_difference);
-        if (pixel_difference > CHANNEL_TOLERANCE) {
-            ++differing_pixels;
+    for (uint32_t y = 0; y < image.extent.y; ++y) {
+        for (uint32_t x = 0; x < image.extent.x; ++x) {
+            const int difference = pixel_difference(image, reference, { x, y });
+            largest_difference = std::max(largest_difference, difference);
+            if (difference > CHANNEL_TOLERANCE) {
+                ++differing_pixels;
+            }
         }
     }
 

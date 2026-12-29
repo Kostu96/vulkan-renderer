@@ -7,6 +7,9 @@ option(VKR_BUILD_SAMPLES "Build vulkan-renderer samples" ${PROJECT_IS_TOP_LEVEL}
 if(PROJECT_IS_TOP_LEVEL)
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    if(CMAKE_GENERATOR MATCHES "^Visual Studio" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/MP>)
+    endif()
 endif()
 
 include(FetchContent)

@@ -145,6 +145,31 @@ float3 ambient_specular_radiance(float3 reflection, float alpha) {
     return lerp(sharp, blurred, alpha);
 }
 
+// What the BRDF needs to know about the shaded point, independent of the light.
+struct Surface {
+    float3 normal;
+    float3 view;
+    float n_dot_v;
+    float3 diffuse_color;
+    float3 f0;
+    float alpha;
+};
+
+// Light reflected towards the viewer from a light arriving from direction l with the given irradiance
+// on a surface facing it.
+float3 direct_lighting(Surface surface, float3 l, float3 irradiance) {
+    const float3 h = normalize(surface.view + l);
+    const float n_dot_l = saturate(dot(surface.normal, l));
+    const float n_dot_h = saturate(dot(surface.normal, h));
+    const float v_dot_h = saturate(dot(surface.view, h));
+
+    const float3 diffuse_brdf = surface.diffuse_color / PI;
+    const float3 specular_brdf = distribution_ggx(n_dot_h, surface.alpha)
+                               * visibility_smith_ggx_correlated(surface.n_dot_v, n_dot_l, surface.alpha)
+                               * fresnel_schlick(v_dot_h, surface.f0);
+    return (diffuse_brdf + specular_brdf) * irradiance * n_dot_l;
+}
+
 [shader("vertex")]
 VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID) {
     const DrawData draw = draws[draw_index];
@@ -162,30 +187,24 @@ VertexOutput vert_main(VertexInput input, uint draw_index : SV_VulkanInstanceID)
 float4 frag_main(VertexOutput input) : SV_Target {
     const Material material = materials[input.material_index];
     const float roughness = max(material.roughness, MIN_ROUGHNESS);
-    const float alpha = roughness * roughness;
-    const float3 diffuse_color = material.base_color * (1.0 - material.metallic);
-    const float3 f0 = lerp(float3(DIELECTRIC_F0), material.base_color, material.metallic);
 
-    const float3 n = normalize(input.normal);
-    const float3 v = normalize(frame.camera_position - input.world_position);
-    const float3 l = -frame.sun_direction;
-    const float3 h = normalize(v + l);
-
+    Surface surface;
+    surface.normal = normalize(input.normal);
+    surface.view = normalize(frame.camera_position - input.world_position);
     // Interpolated normals can face slightly away from the camera near silhouettes.
-    const float n_dot_v = max(dot(n, v), 1e-4);
-    const float n_dot_l = saturate(dot(n, l));
-    const float n_dot_h = saturate(dot(n, h));
-    const float v_dot_h = saturate(dot(v, h));
+    surface.n_dot_v = max(dot(surface.normal, surface.view), 1e-4);
+    surface.diffuse_color = material.base_color * (1.0 - material.metallic);
+    surface.f0 = lerp(float3(DIELECTRIC_F0), material.base_color, material.metallic);
+    surface.alpha = roughness * roughness;
 
-    const float3 diffuse_brdf = diffuse_color / PI;
-    const float3 specular_brdf = distribution_ggx(n_dot_h, alpha)
-                               * visibility_smith_ggx_correlated(n_dot_v, n_dot_l, alpha)
-                               * fresnel_schlick(v_dot_h, f0);
-    const float3 sun = (diffuse_brdf + specular_brdf) * frame.sun_irradiance * n_dot_l * sun_visibility(input.world_position, n, n_dot_l);
+    const float3 sun_l = -frame.sun_direction;
+    const float sun_n_dot_l = saturate(dot(surface.normal, sun_l));
+    const float3 sun = direct_lighting(surface, sun_l, frame.sun_irradiance)
+                     * sun_visibility(input.world_position, surface.normal, sun_n_dot_l);
 
-    const float3 ambient_diffuse = diffuse_brdf * ambient_irradiance(n);
-    const float3 ambient_specular = ambient_specular_reflectance(f0, roughness, n_dot_v)
-                                  * ambient_specular_radiance(reflect(-v, n), alpha);
+    const float3 ambient_diffuse = surface.diffuse_color / PI * ambient_irradiance(surface.normal);
+    const float3 ambient_specular = ambient_specular_reflectance(surface.f0, roughness, surface.n_dot_v)
+                                  * ambient_specular_radiance(reflect(-surface.view, surface.normal), surface.alpha);
 
     return float4(sun + ambient_diffuse + ambient_specular, 1.0);
 }

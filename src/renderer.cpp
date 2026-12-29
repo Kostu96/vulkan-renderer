@@ -559,7 +559,7 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame,
         .ambient_irradiance_down = pi * ground_radiance,
         .shadow_views = shadow_views.views,
         .sun_shadow_cascade_count = shadow_views.sun_cascade_count,
-        .local_light_count = static_cast<uint32_t>(frame.point_lights.size())
+        .local_light_count = static_cast<uint32_t>(frame.point_lights.size() + frame.spot_lights.size())
     };
 }
 
@@ -583,8 +583,11 @@ struct alignas(16) GpuLocalLight {
     glm::vec3 position;
     float inverse_range_squared;
     glm::vec3 intensity;
+    float cone_scale;
+    glm::vec3 direction;
+    float cone_offset;
 };
-static_assert(sizeof(GpuLocalLight) == 32);
+static_assert(sizeof(GpuLocalLight) == 48);
 
 constexpr uint32_t FRAME_UNIFORMS_BINDING = 0;
 constexpr uint32_t DRAW_DATA_BINDING = 1;
@@ -799,7 +802,7 @@ private:
     void write_descriptor_set(uint32_t frame_index) const;
     void write_render_target_descriptor_sets() const;
     void upload_draw_data(std::span<const Draw> draws);
-    void upload_local_lights(std::span<const PointLight> point_lights);
+    void upload_local_lights(std::span<const PointLight> point_lights, std::span<const SpotLight> spot_lights);
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset = 0);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                            VkImage image,
@@ -1021,7 +1024,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
     vk_draw_fences_[frame_index_].wait();
 
     upload_draw_data(frame.draws);
-    upload_local_lights(frame.point_lights);
+    upload_local_lights(frame.point_lights, frame.spot_lights);
 
     auto next_image = vk_swapchain_.acquire_next_image(vk_image_acquired_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
@@ -1381,23 +1384,47 @@ void Renderer::Impl::upload_draw_data(std::span<const Draw> draws) {
 }
 
 // Must run after this frame's fence wait: the GPU may still read the buffer until then.
-void Renderer::Impl::upload_local_lights(std::span<const PointLight> point_lights) {
-    if (point_lights.size() > MAX_LOCAL_LIGHTS) {
+void Renderer::Impl::upload_local_lights(std::span<const PointLight> point_lights, std::span<const SpotLight> spot_lights) {
+    const size_t light_count = point_lights.size() + spot_lights.size();
+    if (light_count > MAX_LOCAL_LIGHTS) {
         throw std::length_error{ "Too many local lights." };
     }
-    if (point_lights.empty()) {
+    if (light_count == 0) {
         return;
     }
 
-    std::vector<GpuLocalLight> lights;
-    lights.reserve(point_lights.size());
-    for (const PointLight& light : point_lights) {
-        if (!(light.range > 0.0f)) {
+    const auto inverse_range_squared = [](float range) {
+        if (!(range > 0.0f)) {
             throw std::invalid_argument{ "A local light's range must be greater than 0." };
         }
+        return 1.0f / (range * range);
+    };
+
+    std::vector<GpuLocalLight> lights;
+    lights.reserve(light_count);
+    for (const PointLight& light : point_lights) {
         lights.push_back({ .position = light.position,
-                           .inverse_range_squared = 1.0f / (light.range * light.range),
-                           .intensity = light.color * light.intensity });
+                           .inverse_range_squared = inverse_range_squared(light.range),
+                           .intensity = light.color * light.intensity,
+                           .cone_scale = 0.0f,
+                           .direction = glm::vec3(0.0f),
+                           .cone_offset = 1.0f });
+    }
+    for (const SpotLight& light : spot_lights) {
+        if (!(0.0f <= light.inner_cone_angle && light.inner_cone_angle <= light.outer_cone_angle
+              && light.outer_cone_angle <= std::numbers::pi_v<float>)) {
+            throw std::invalid_argument{ "A spot light needs 0 <= inner_cone_angle <= outer_cone_angle <= pi." };
+        }
+        // An inner angle equal to the outer one gives a hard edge instead of dividing by 0.
+        constexpr float min_cone_cos_difference = 0.001f;
+        const float cos_outer = std::cos(light.outer_cone_angle);
+        const float cone_scale = 1.0f / std::max(std::cos(light.inner_cone_angle) - cos_outer, min_cone_cos_difference);
+        lights.push_back({ .position = light.position,
+                           .inverse_range_squared = inverse_range_squared(light.range),
+                           .intensity = light.color * light.intensity,
+                           .cone_scale = cone_scale,
+                           .direction = glm::normalize(light.direction),
+                           .cone_offset = -cos_outer * cone_scale });
     }
     vk_local_light_buffers_[frame_index_].copy_memory_to_allocation(lights.data(), lights.size() * sizeof(GpuLocalLight));
 }

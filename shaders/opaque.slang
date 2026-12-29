@@ -39,6 +39,11 @@ struct LocalLight {
     float inverse_range_squared;
     // Color times intensity.
     float3 intensity;
+    // The light is scaled by saturate(dot(direction, light to surface) * cone_scale + cone_offset)^2,
+    // which is 1 everywhere for a point light (scale 0, offset 1).
+    float cone_scale;
+    float3 direction;
+    float cone_offset;
 };
 
 [[vk::binding(4, 0)]]
@@ -190,6 +195,13 @@ float3 local_light_irradiance(LocalLight light, float distance_squared) {
     return light.intensity * (window * window) / distance_squared;
 }
 
+// Fades from the inner to the outer cone angle, squared for a softer edge, as in glTF's
+// KHR_lights_punctual.
+float spot_cone_attenuation(LocalLight light, float3 l) {
+    const float attenuation = saturate(dot(light.direction, -l) * light.cone_scale + light.cone_offset);
+    return attenuation * attenuation;
+}
+
 float3 local_lighting(Surface surface, float3 world_position) {
     float3 radiance = float3(0.0);
     for (uint i = 0; i < frame.local_light_count; ++i) {
@@ -197,7 +209,8 @@ float3 local_lighting(Surface surface, float3 world_position) {
         const float3 to_light = light.position - world_position;
         const float distance_squared = max(dot(to_light, to_light), MIN_LIGHT_DISTANCE_SQUARED);
         const float3 l = to_light * rsqrt(distance_squared);
-        radiance += direct_lighting(surface, l, local_light_irradiance(light, distance_squared));
+        const float3 irradiance = local_light_irradiance(light, distance_squared) * spot_cone_attenuation(light, l);
+        radiance += direct_lighting(surface, l, irradiance);
     }
     return radiance;
 }

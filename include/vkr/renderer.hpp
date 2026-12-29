@@ -88,6 +88,23 @@ struct PointLight {
     float range = 10.0f;
 };
 
+// A point light that shines only into a cone around its direction, like a headlight.
+struct SpotLight {
+    glm::vec3 position{ 0.0f };
+    // The direction the light shines in.
+    glm::vec3 direction{ 0.0f, 0.0f, -1.0f };
+    glm::vec3 color{ 1.0f };
+    // Irradiance on a surface 1 m away on the cone's axis, facing the light. Independent of the cone's
+    // width: a narrower cone does not make the light brighter.
+    float intensity = 1.0f;
+    // Must be greater than 0.
+    float range = 10.0f;
+    // Angles from the direction: full intensity within the inner angle, fading to 0 at the outer angle.
+    // 0 <= inner_cone_angle <= outer_cone_angle <= pi.
+    float inner_cone_angle = 0.0f;
+    float outer_cone_angle = glm::radians(45.0f);
+};
+
 // The sky blends from the horizon color to the zenith color with elevation; it lights the scene and
 // fills the background. The ground below the horizon reflects the sun and the sky.
 struct Sky {
@@ -111,8 +128,9 @@ struct FrameDesc {
     CelestialLight sun;
     Sky sky;
     std::span<const Draw> draws;
-    // At most 64.
+    // At most 64 point and spot lights together.
     std::span<const PointLight> point_lights;
+    std::span<const SpotLight> spot_lights;
 };
 
 // 8-bit RGBA pixels as presented (sRGB-encoded), rows from top to bottom.

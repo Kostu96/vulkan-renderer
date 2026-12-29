@@ -103,3 +103,7 @@ set_target_properties(samples-farmyard PROPERTIES FOLDER samples)
 # lie beyond the shadow distance.
 add_sample(shadows_day SOURCES shadows_day/main.cpp TEST_FRAMES 1 151 226 301)
 target_link_libraries(shadows_day PRIVATE samples-farmyard)
+# Frame 1 shows the vehicle at the east end of its drive, its beams reaching the sphere and the fence;
+# frame 241 at the west end, its beams close on the fence.
+add_sample(shadows_night SOURCES shadows_night/main.cpp TEST_FRAMES 1 241)
+target_link_libraries(shadows_night PRIVATE samples-farmyard)

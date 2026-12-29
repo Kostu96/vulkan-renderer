@@ -41,7 +41,8 @@ target_link_libraries(samples-common PUBLIC
 set_target_properties(samples-common PROPERTIES FOLDER samples)
 
 # A sample's test <name>-<n> renders frame n in a window this size and compares it with
-# <name>/reference-<n>.png. The update-<name>-references target rewrites one sample's images,
+# <name>/reference-<n>.png; <name>-<n>-no-msaa renders it without MSAA and compares it with
+# <name>/reference-<n>-no-msaa.png. The update-<name>-references target rewrites one sample's images,
 # update-references all of them.
 set(SAMPLE_CAPTURE_SIZE --width 1200 --height 900)
 # Frames rendered before the captured one; earlier frames are skipped. Three frames cycle through both
@@ -54,9 +55,10 @@ set(VULKAN_MESSAGE_FAILURE_REGEX "\\[VKR\\]\\[[A-Za-z+]*(Validation|Performance)
 add_custom_target(update-references)
 set_target_properties(update-references PROPERTIES FOLDER samples)
 
-# add_sample(<name> SOURCES <file>... [TEST_FRAMES <n>...]) adds one test per frame count, 60 by default.
+# add_sample(<name> SOURCES <file>... [TEST_FRAMES <n>...] [NO_MSAA_TEST_FRAMES <n>...]) adds one test
+# per frame count, 60 by default, and one test without MSAA per NO_MSAA_TEST_FRAMES entry.
 function(add_sample name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;TEST_FRAMES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;TEST_FRAMES;NO_MSAA_TEST_FRAMES")
     if(NOT arg_TEST_FRAMES)
         set(arg_TEST_FRAMES 60)
     endif()
@@ -70,10 +72,22 @@ function(add_sample name)
     )
 
     set(update_commands "")
+    set(tests "")
     foreach(frames IN LISTS arg_TEST_FRAMES)
-        set(test ${name}-${frames})
+        list(APPEND tests ${frames})
+    endforeach()
+    foreach(frames IN LISTS arg_NO_MSAA_TEST_FRAMES)
+        list(APPEND tests ${frames}-no-msaa)
+    endforeach()
+
+    foreach(suffix IN LISTS tests)
+        set(test ${name}-${suffix})
+        string(REGEX REPLACE "-no-msaa$" "" frames ${suffix})
         set(capture_args ${SAMPLE_CAPTURE_SIZE} --frames ${frames} --warmup-frames ${SAMPLE_WARMUP_FRAMES})
-        set(reference ${CMAKE_CURRENT_SOURCE_DIR}/${name}/reference-${frames}.png)
+        if(NOT suffix STREQUAL frames)
+            list(APPEND capture_args --msaa 1)
+        endif()
+        set(reference ${CMAKE_CURRENT_SOURCE_DIR}/${name}/reference-${suffix}.png)
         add_test(NAME ${test}
             COMMAND ${name} ${capture_args}
                     --screenshot ${CMAKE_CURRENT_BINARY_DIR}/test-output/$<CONFIG>/${test}.png
@@ -90,7 +104,7 @@ function(add_sample name)
 endfunction()
 
 # Frame n shows the orbiting cube at n - 1 degrees: in front of, beside and partly behind the spinning cube.
-add_sample(cube SOURCES cube/main.cpp TEST_FRAMES 46 136 256)
+add_sample(cube SOURCES cube/main.cpp TEST_FRAMES 46 136 256 NO_MSAA_TEST_FRAMES 46)
 add_sample(materials SOURCES materials/main.cpp)
 # Frame n shows the clock at 04:00 plus n - 1 minutes: night, twilight, sunrise, golden hour and noon.
 add_sample(sky SOURCES sky/main.cpp TEST_FRAMES 1 101 131 170 481)

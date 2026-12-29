@@ -205,6 +205,18 @@ DeviceSelection select_device(const vlk::Instance& instance, VkSurfaceKHR surfac
     return *selection;
 }
 
+VkSampleCountFlagBits choose_msaa_samples(const vlk::PhysicalDevice& physical_device, uint32_t requested) {
+    const VkPhysicalDeviceLimits limits = physical_device.get_properties().limits;
+    const VkSampleCountFlags supported = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    uint32_t samples = std::bit_floor(std::max(requested, 1u));
+    while ((supported & samples) == 0) {
+        samples >>= 1;
+    }
+
+    std::println("[VKR] MSAA samples: {}", samples);
+    return static_cast<VkSampleCountFlagBits>(samples);
+}
+
 vlk::Device create_device(const DeviceSelection& selection) {
     const float queue_priority = 1.0f;
     const VkDeviceQueueCreateInfo queue_create_info = {
@@ -826,6 +838,7 @@ private:
     vlk::Instance vk_instance_;
     vlk::Surface vk_surface_;
     DeviceSelection vk_device_selection_;
+    VkSampleCountFlagBits msaa_samples_;
     vlk::Device vk_device_;
     vlk::Queue vk_queue_;
     vlk::CommandPool vk_staging_cmd_pool_;
@@ -834,6 +847,8 @@ private:
     VkSurfaceFormatKHR vk_surface_format_;
     vlk::Swapchain vk_swapchain_;
     std::optional<vlk::Image> vk_depth_image_;
+    // Without MSAA the scene pass renders straight into the HDR image and this stays empty.
+    std::optional<vlk::Image> vk_msaa_color_image_;
     std::optional<vlk::Image> vk_hdr_image_;
     VkExtent2D bloom_base_extent_{};
     uint32_t bloom_mip_levels_ = 0;
@@ -881,6 +896,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
     vk_instance_{ create_instance(desc) },
     vk_surface_{ vk_instance_, desc.window },
     vk_device_selection_{ select_device(vk_instance_, vk_surface_) },
+    msaa_samples_{ choose_msaa_samples(vk_device_selection_.physical_device, desc.msaa_samples) },
     vk_device_{ create_device(vk_device_selection_) },
     vk_queue_{ vk_device_.get_queue(vk_device_selection_.queue_family_index) },
     vk_staging_cmd_pool_{ vk_device_, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, vk_device_selection_.queue_family_index },
@@ -1119,7 +1135,23 @@ void Renderer::Impl::create_render_targets() {
                             DEPTH_FORMAT,
                             vk_swapchain_.get_extent(),
                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                            VK_IMAGE_ASPECT_DEPTH_BIT);
+                            VK_IMAGE_ASPECT_DEPTH_BIT,
+                            1,
+                            1,
+                            VK_IMAGE_VIEW_TYPE_2D,
+                            msaa_samples_);
+    if (msaa_samples_ != VK_SAMPLE_COUNT_1_BIT) {
+        vk_msaa_color_image_.emplace(vk_memory_allocator_,
+                                     vk_device_,
+                                     HDR_COLOR_FORMAT,
+                                     vk_swapchain_.get_extent(),
+                                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                                     VK_IMAGE_ASPECT_COLOR_BIT,
+                                     1,
+                                     1,
+                                     VK_IMAGE_VIEW_TYPE_2D,
+                                     msaa_samples_);
+    }
     vk_hdr_image_.emplace(vk_memory_allocator_,
                           vk_device_,
                           HDR_COLOR_FORMAT,
@@ -1152,7 +1184,8 @@ vlk::Pipeline Renderer::Impl::create_opaque_pipeline() const {
                  .vertex_attributes = vertex_attribute_descriptions,
                  .color_attachment_format = HDR_COLOR_FORMAT,
                  .depth_attachment_format = DEPTH_FORMAT,
-                 .depth_compare_op = VK_COMPARE_OP_GREATER
+                 .depth_compare_op = VK_COMPARE_OP_GREATER,
+                 .samples = msaa_samples_
              } };
 }
 
@@ -1195,7 +1228,8 @@ vlk::Pipeline Renderer::Impl::create_sky_pipeline() const {
                  .color_attachment_format = HDR_COLOR_FORMAT,
                  .depth_attachment_format = DEPTH_FORMAT,
                  .depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL,
-                 .depth_write = false
+                 .depth_write = false,
+                 .samples = msaa_samples_
              } };
 }
 
@@ -1466,8 +1500,9 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
 
     set_viewport_and_scissor(cmd_buffer, frame_extent);
 
-    // The HDR and depth images are shared by all frames in flight, so these barriers also order this
-    // frame's writes after the previous frame's use: the tonemap pass reading HDR, the depth test.
+    // The render targets are shared by all frames in flight, so these barriers also order this frame's
+    // writes after the previous frame's use: the tonemap pass reading HDR, the depth test, the
+    // multisampled color writes and resolve. With MSAA, the HDR image is written by the resolve.
     transition_image_layout(cmd_buffer, {
         .image = *vk_hdr_image_,
         .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1489,9 +1524,24 @@ void Renderer::Impl::record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
         .dst_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
     });
 
-    // The HDR image needs no clear: every pixel is written either by an opaque draw or by the sky.
+    if (vk_msaa_color_image_) {
+        transition_image_layout(cmd_buffer, {
+            .image = *vk_msaa_color_image_,
+            .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+            .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .src_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .dst_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+        });
+    }
+
+    // The color target needs no clear: every sample is written either by an opaque draw or by the sky.
     const VkClearValue clear_depth = { .depthStencil = { REVERSE_Z_FAR_DEPTH, 0 } };
-    cmd_buffer.begin_rendering(frame_extent, vk_hdr_image_->get_view(), VK_ATTACHMENT_LOAD_OP_DONT_CARE, vk_depth_image_->get_view(), clear_depth);
+    const VkImageView color_view = vk_msaa_color_image_ ? vk_msaa_color_image_->get_view() : vk_hdr_image_->get_view();
+    const VkImageView resolve_view = vk_msaa_color_image_ ? vk_hdr_image_->get_view() : VK_NULL_HANDLE;
+    cmd_buffer.begin_rendering(frame_extent, color_view, VK_ATTACHMENT_LOAD_OP_DONT_CARE, vk_depth_image_->get_view(), clear_depth, resolve_view);
 
     cmd_buffer.bind_pipeline(vk_opaque_pipeline_, VK_PIPELINE_BIND_POINT_GRAPHICS);
     vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_scene_pipeline_layout_, 0, 1, &desc_set, 0, nullptr);

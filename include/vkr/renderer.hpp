@@ -149,6 +149,9 @@ struct RendererDesc {
     SkyGradient sky_gradient = SkyGradient::Cubic;
     // Width and height of the shadow map in texels.
     std::uint32_t shadow_map_size = 2048;
+    // Samples per pixel for anti-aliasing (MSAA); 1 turns it off. Lowered to the highest count the
+    // device supports.
+    std::uint32_t msaa_samples = 4;
     bool enable_validation = false;
 };
 

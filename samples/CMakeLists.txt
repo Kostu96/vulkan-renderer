@@ -40,10 +40,13 @@ target_link_libraries(samples-common PUBLIC
 )
 set_target_properties(samples-common PROPERTIES FOLDER samples)
 
-# A sample's test <name>-<n> renders n frames in a window this size and compares the last one with
+# A sample's test <name>-<n> renders frame n in a window this size and compares it with
 # <name>/reference-<n>.png. The update-<name>-references target rewrites one sample's images,
 # update-references all of them.
 set(SAMPLE_CAPTURE_SIZE --width 1200 --height 900)
+# Frames rendered before the captured one; earlier frames are skipped. Three frames cycle through both
+# frames in flight and all swapchain images.
+set(SAMPLE_WARMUP_FRAMES 3)
 # Fails a test on validation and performance messages, printed as "[VKR][<types> | <severity>]: ...".
 # General messages come from the loader and describe the machine's Vulkan setup, such as stale layer
 # registrations left by other programs, so they are printed but do not fail a test.
@@ -69,7 +72,7 @@ function(add_sample name)
     set(update_commands "")
     foreach(frames IN LISTS arg_TEST_FRAMES)
         set(test ${name}-${frames})
-        set(capture_args ${SAMPLE_CAPTURE_SIZE} --frames ${frames})
+        set(capture_args ${SAMPLE_CAPTURE_SIZE} --frames ${frames} --warmup-frames ${SAMPLE_WARMUP_FRAMES})
         set(reference ${CMAKE_CURRENT_SOURCE_DIR}/${name}/reference-${frames}.png)
         add_test(NAME ${test}
             COMMAND ${name} ${capture_args}

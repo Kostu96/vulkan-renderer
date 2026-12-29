@@ -37,6 +37,8 @@ constexpr VkFormat HDR_COLOR_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
 constexpr uint32_t MAX_MATERIALS = 4096;
 constexpr uint32_t INITIAL_DRAW_CAPACITY = 1024;
+// Every lit pixel loops over all local lights, so the count is capped to keep that cost bounded.
+constexpr uint32_t MAX_LOCAL_LIGHTS = 64;
 // The bloom chain halves until its smallest mip's short side would drop below this, so the widest
 // blur covers the same share of the screen at any resolution.
 constexpr uint32_t BLOOM_MIN_MIP_SIZE = 8;
@@ -466,6 +468,7 @@ struct FrameUniforms {
     alignas(16) glm::vec3 ambient_irradiance_down;
     alignas(16) std::array<GpuShadowView, MAX_SHADOW_VIEWS> shadow_views;
     uint32_t sun_shadow_cascade_count;
+    uint32_t local_light_count;
 };
 
 // Must match sky_gradient() in shaders/modules/sky_lighting.slang.
@@ -555,12 +558,14 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame,
         .ambient_irradiance_side = sky_irradiance_side + 0.5f * pi * ground_radiance,
         .ambient_irradiance_down = pi * ground_radiance,
         .shadow_views = shadow_views.views,
-        .sun_shadow_cascade_count = shadow_views.sun_cascade_count
+        .sun_shadow_cascade_count = shadow_views.sun_cascade_count,
+        .local_light_count = static_cast<uint32_t>(frame.point_lights.size())
     };
 }
 
-// GpuDrawData and GpuMaterial match the std430 layouts of DrawData and Material in the shader: a
-// struct's array stride is rounded up to its largest member alignment, 16 bytes for float3/float4x4.
+// GpuDrawData, GpuMaterial and GpuLocalLight match the std430 layouts of DrawData, Material and
+// LocalLight in the shader: a struct's array stride is rounded up to its largest member alignment,
+// 16 bytes for float3/float4x4.
 struct alignas(16) GpuDrawData {
     glm::mat4 model;
     uint32_t material_index;
@@ -574,10 +579,18 @@ struct alignas(16) GpuMaterial {
 };
 static_assert(sizeof(GpuMaterial) == 32);
 
+struct alignas(16) GpuLocalLight {
+    glm::vec3 position;
+    float inverse_range_squared;
+    glm::vec3 intensity;
+};
+static_assert(sizeof(GpuLocalLight) == 32);
+
 constexpr uint32_t FRAME_UNIFORMS_BINDING = 0;
 constexpr uint32_t DRAW_DATA_BINDING = 1;
 constexpr uint32_t MATERIALS_BINDING = 2;
 constexpr uint32_t SHADOW_MAP_BINDING = 3;
+constexpr uint32_t LOCAL_LIGHTS_BINDING = 4;
 
 const std::array desc_set_layout_bindings = {
     VkDescriptorSetLayoutBinding{
@@ -601,6 +614,12 @@ const std::array desc_set_layout_bindings = {
     VkDescriptorSetLayoutBinding{
         .binding = SHADOW_MAP_BINDING,
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+    },
+    VkDescriptorSetLayoutBinding{
+        .binding = LOCAL_LIGHTS_BINDING,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
     }
@@ -701,7 +720,7 @@ constexpr uint32_t MAX_DESCRIPTOR_SETS = NUM_FRAMES_IN_FLIGHT + 1 + MAX_BLOOM_DE
 
 const std::array descriptor_pool_sizes = {
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = NUM_FRAMES_IN_FLIGHT },
-    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * NUM_FRAMES_IN_FLIGHT },
+    VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 3 * NUM_FRAMES_IN_FLIGHT },
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1 },
     VkDescriptorPoolSize{ .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = NUM_FRAMES_IN_FLIGHT + 1 + MAX_BLOOM_DESCRIPTOR_SETS }
 };
@@ -780,6 +799,7 @@ private:
     void write_descriptor_set(uint32_t frame_index) const;
     void write_render_target_descriptor_sets() const;
     void upload_draw_data(std::span<const Draw> draws);
+    void upload_local_lights(std::span<const PointLight> point_lights);
     void upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset = 0);
     void record_cmd_buffer(const vlk::CommandBuffer& cmd_buffer,
                            VkImage image,
@@ -836,6 +856,7 @@ private:
     uint32_t material_count_ = 0;
     std::vector<vlk::Buffer> vk_uniform_buffers_;
     std::vector<std::optional<vlk::Buffer>> vk_draw_buffers_;
+    std::vector<vlk::Buffer> vk_local_light_buffers_;
     std::vector<vlk::CommandBuffer> vk_cmd_buffers_;
     std::vector<vlk::Fence> vk_draw_fences_;
     std::vector<vlk::Semaphore> vk_image_acquired_semaphores_;
@@ -904,6 +925,7 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
 
     vk_uniform_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
+    vk_local_light_buffers_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_image_acquired_semaphores_.reserve(NUM_FRAMES_IN_FLIGHT);
     vk_draw_fences_.reserve(NUM_FRAMES_IN_FLIGHT);
     for (uint32_t i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i) {
@@ -912,6 +934,10 @@ Renderer::Impl::Impl(const RendererDesc& desc) :
                                          VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                          VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         vk_draw_buffers_.emplace_back(create_draw_buffer(INITIAL_DRAW_CAPACITY));
+        vk_local_light_buffers_.emplace_back(vk_memory_allocator_,
+                                             MAX_LOCAL_LIGHTS * sizeof(GpuLocalLight),
+                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                             VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         vk_image_acquired_semaphores_.emplace_back(vk_device_);
         vk_draw_fences_.emplace_back(vk_device_, true);
     }
@@ -995,6 +1021,7 @@ bool Renderer::Impl::render_frame(const FrameDesc& frame, CapturedImage* capture
     vk_draw_fences_[frame_index_].wait();
 
     upload_draw_data(frame.draws);
+    upload_local_lights(frame.point_lights);
 
     auto next_image = vk_swapchain_.acquire_next_image(vk_image_acquired_semaphores_[frame_index_]);
     if (next_image.should_recreate_swapchain) {
@@ -1218,6 +1245,12 @@ void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
         .range = VK_WHOLE_SIZE
     };
 
+    const VkDescriptorBufferInfo local_lights_info = {
+        .buffer = vk_local_light_buffers_[frame_index],
+        .offset = 0,
+        .range = VK_WHOLE_SIZE
+    };
+
     const VkDescriptorImageInfo shadow_map_info = {
         .sampler = vk_shadow_sampler_,
         .imageView = vk_shadow_map_.get_view(),
@@ -1257,6 +1290,14 @@ void Renderer::Impl::write_descriptor_set(uint32_t frame_index) const {
             .descriptorCount = 1,
             .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
             .pImageInfo = &shadow_map_info
+        },
+        VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = desc_set,
+            .dstBinding = LOCAL_LIGHTS_BINDING,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo = &local_lights_info
         }
     };
     vkUpdateDescriptorSets(vk_device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
@@ -1337,6 +1378,28 @@ void Renderer::Impl::upload_draw_data(std::span<const Draw> draws) {
         draw_data.push_back({ .model = draw.transform, .material_index = draw.material.index });
     }
     draw_buffer->copy_memory_to_allocation(draw_data.data(), draw_data.size() * sizeof(GpuDrawData));
+}
+
+// Must run after this frame's fence wait: the GPU may still read the buffer until then.
+void Renderer::Impl::upload_local_lights(std::span<const PointLight> point_lights) {
+    if (point_lights.size() > MAX_LOCAL_LIGHTS) {
+        throw std::length_error{ "Too many local lights." };
+    }
+    if (point_lights.empty()) {
+        return;
+    }
+
+    std::vector<GpuLocalLight> lights;
+    lights.reserve(point_lights.size());
+    for (const PointLight& light : point_lights) {
+        if (!(light.range > 0.0f)) {
+            throw std::invalid_argument{ "A local light's range must be greater than 0." };
+        }
+        lights.push_back({ .position = light.position,
+                           .inverse_range_squared = 1.0f / (light.range * light.range),
+                           .intensity = light.color * light.intensity });
+    }
+    vk_local_light_buffers_[frame_index_].copy_memory_to_allocation(lights.data(), lights.size() * sizeof(GpuLocalLight));
 }
 
 void Renderer::Impl::upload_to_buffer(const vlk::Buffer& dst_buffer, const void* data, VkDeviceSize size, VkDeviceSize dst_offset) {

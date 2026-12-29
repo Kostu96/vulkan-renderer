@@ -29,6 +29,7 @@ struct FrameUniforms {
     ShadowView shadow_views[MAX_SHADOW_VIEWS];
     // The sun's cascades are the first shadow views; 0 means the sun casts no shadows.
     uint sun_shadow_cascade_count;
+    uint local_light_count;
 };
 
 [[vk::binding(0, 0)]]

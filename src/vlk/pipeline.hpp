@@ -28,6 +28,8 @@ struct GraphicsPipelineDesc {
     // times the polygon's largest depth change per pixel. Both 0 disable the bias.
     float depth_bias_constant = 0.0f;
     float depth_bias_slope = 0.0f;
+    // Must match the sample count of the attachments the pipeline renders into.
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     // Blends the output over the attachment: rgb = src.rgb + dst.rgb * (1 - src.a).
     bool premultiplied_alpha_blend = false;
 };

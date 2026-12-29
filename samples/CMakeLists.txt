@@ -90,6 +90,16 @@ add_sample(cube SOURCES cube/main.cpp TEST_FRAMES 46 136 256)
 add_sample(materials SOURCES materials/main.cpp)
 # Frame n shows the clock at 04:00 plus n - 1 minutes: night, twilight, sunrise, golden hour and noon.
 add_sample(sky SOURCES sky/main.cpp TEST_FRAMES 1 101 131 170 481)
+# The farmyard scene shared by the shadows_* samples.
+add_library(samples-farmyard STATIC
+    farmyard/farmyard.cpp
+    farmyard/farmyard.hpp
+)
+target_include_directories(samples-farmyard PUBLIC farmyard)
+target_link_libraries(samples-farmyard PUBLIC samples-common)
+set_target_properties(samples-farmyard PROPERTIES FOLDER samples)
+
 # Frame n shows the sun swinging from 50 degrees (n = 1) down to 10 degrees (n = 301); the far fence posts
 # lie beyond the shadow distance.
-add_sample(shadows SOURCES shadows/main.cpp TEST_FRAMES 1 151 226 301)
+add_sample(shadows_day SOURCES shadows_day/main.cpp TEST_FRAMES 1 151 226 301)
+target_link_libraries(shadows_day PRIVATE samples-farmyard)

@@ -42,6 +42,7 @@ struct Options {
     std::optional<std::filesystem::path> reference_path;
     std::optional<vkr::SkyGradient> sky_gradient;
     std::optional<int> shadow_map_size;
+    std::optional<int> msaa_samples;
 
     bool captures() const noexcept { return screenshot_path || reference_path; }
 };
@@ -109,6 +110,9 @@ Options parse_options(int argc, char* argv[]) {
         }
         else if (option == "--shadow-map-size") {
             options.shadow_map_size = parse_positive_int(option, next_value());
+        }
+        else if (option == "--msaa") {
+            options.msaa_samples = parse_positive_int(option, next_value());
         }
         else {
             throw std::invalid_argument{ std::format("Unknown argument '{}'.", option) };
@@ -200,6 +204,9 @@ App* create_app(const Options& options) {
     if (options.shadow_map_size) {
         desc.shadow_map_size = static_cast<std::uint32_t>(*options.shadow_map_size);
     }
+    if (options.msaa_samples) {
+        desc.msaa_samples = static_cast<std::uint32_t>(*options.msaa_samples);
+    }
     vkr::Renderer renderer{ desc };
     auto sample = samples::create_sample(renderer);
 
@@ -224,7 +231,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         options = parse_options(argc, argv);
     }
     catch (const std::invalid_argument& e) {
-        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--sky-gradient cubic|square-root|linear] [--shadow-map-size <n>] [--frames <n> [--warmup-frames <n>] [--screenshot <png>] [--compare <png>]]",
+        std::println(std::cerr, "{}\nUsage: {} [--width <n>] [--height <n>] [--sky-gradient cubic|square-root|linear] [--shadow-map-size <n>] [--msaa <n>] [--frames <n> [--warmup-frames <n>] [--screenshot <png>] [--compare <png>]]",
                      e.what(), argv[0]);
         return SDL_APP_FAILURE;
     }

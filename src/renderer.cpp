@@ -575,6 +575,7 @@ static_assert(sizeof(GpuDrawData) == 80);
 struct alignas(16) GpuMaterial {
     glm::vec3 base_color;
     float roughness;
+    glm::vec3 emissive;
     float metallic;
 };
 static_assert(sizeof(GpuMaterial) == 32);
@@ -992,6 +993,7 @@ MaterialHandle Renderer::Impl::create_material(const Material& material) {
     const GpuMaterial gpu_material{
         .base_color = material.base_color,
         .roughness = material.roughness,
+        .emissive = material.emissive,
         .metallic = material.metallic
     };
     upload_to_buffer(vk_material_buffer_, &gpu_material, sizeof(GpuMaterial), material_count_ * sizeof(GpuMaterial));

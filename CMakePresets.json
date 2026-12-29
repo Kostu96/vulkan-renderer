@@ -9,7 +9,10 @@
         {
             "name": "default",
             "displayName": "Default generator",
-            "binaryDir": "${sourceDir}/build"
+            "binaryDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "${sourceDir}/build/sdl3"
+            }
         }
     ],
     "buildPresets": [

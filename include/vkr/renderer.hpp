@@ -28,6 +28,9 @@ struct Material {
     glm::vec3 base_color{ 1.0f };
     float roughness = 0.5f;
     float metallic = 0.0f;
+    // Radiance the surface gives off by itself, in the units of the sky's radiance, so that lamps and
+    // headlights can be seen. It does not light other surfaces; pair it with a light for that.
+    glm::vec3 emissive{ 0.0f };
 };
 
 struct MaterialHandle {

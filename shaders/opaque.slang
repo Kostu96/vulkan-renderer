@@ -17,6 +17,7 @@ struct VertexOutput {
 struct Material {
     float3 base_color;
     float roughness;
+    float3 emissive;
     float metallic;
 };
 
@@ -253,5 +254,5 @@ float4 frag_main(VertexOutput input) : SV_Target {
 
     const float3 local = local_lighting(surface, input.world_position);
 
-    return float4(sun + local + ambient_diffuse + ambient_specular, 1.0);
+    return float4(sun + local + ambient_diffuse + ambient_specular + material.emissive, 1.0);
 }

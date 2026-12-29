@@ -31,13 +31,18 @@ void CommandBuffer::begin_rendering(VkExtent2D render_extent,
                                     VkImageView image_view,
                                     VkAttachmentLoadOp load_op,
                                     VkImageView depth_image_view,
-                                    VkClearValue clear_depth) const noexcept {
+                                    VkClearValue clear_depth,
+                                    VkImageView resolve_image_view) const noexcept {
+    const bool resolve = resolve_image_view != VK_NULL_HANDLE;
     const VkRenderingAttachmentInfo attachment_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView = image_view,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .resolveMode = resolve ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_NONE,
+        .resolveImageView = resolve_image_view,
+        .resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .loadOp = load_op,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE
+        .storeOp = resolve ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE
     };
 
     const VkRenderingAttachmentInfo depth_attachment_info = {

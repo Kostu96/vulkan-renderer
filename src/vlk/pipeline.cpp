@@ -53,7 +53,7 @@ Pipeline::Pipeline(const Device& device, const PipelineLayout& layout, const Gra
 
     const VkPipelineMultisampleStateCreateInfo multisample_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .rasterizationSamples = desc.samples,
         .sampleShadingEnable = VK_FALSE
     };
 

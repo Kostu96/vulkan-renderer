@@ -23,7 +23,8 @@ public:
           VkImageAspectFlags aspect,
           uint32_t mip_levels = 1,
           uint32_t array_layers = 1,
-          VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D);
+          VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D,
+          VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
 
     Image(Image&& other) noexcept = default;
 
@@ -41,7 +42,8 @@ private:
                        VkExtent2D extent,
                        VkImageUsageFlags usage,
                        uint32_t mip_levels,
-                       uint32_t array_layers);
+                       uint32_t array_layers,
+                       VkSampleCountFlagBits samples);
 
         AllocatedImage(AllocatedImage&& other) noexcept;
 

@@ -16,9 +16,9 @@ public:
         steel_{ renderer.create_material({ .base_color = { 0.56f, 0.57f, 0.58f }, .roughness = 0.35f, .metallic = 1.0f }) } {}
 
     vkr::FrameDesc build_frame(float time_seconds) override {
-        const glm::mat4 spinning = glm::rotate(glm::mat4(1.0f), time_seconds * glm::radians(45.0f), glm::normalize(glm::vec3(1.0f, 1.0f, 1.0f)));
+        const glm::mat4 spinning = glm::rotate(glm::mat4(1.0f), time_seconds * glm::radians(45.0f), glm::normalize(glm::vec3(1.0f, 1.0f, -1.0f)));
 
-        const glm::mat4 orbit = glm::rotate(glm::mat4(1.0f), time_seconds * glm::radians(60.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::mat4 orbit = glm::rotate(glm::mat4(1.0f), time_seconds * glm::radians(60.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         const glm::mat4 orbiting = glm::scale(glm::translate(orbit, glm::vec3(1.2f, 0.0f, 0.0f)), glm::vec3(0.4f));
 
         // The orbiting cube is drawn last, so only the depth test hides it while it is behind the spinning one.
@@ -29,12 +29,12 @@ public:
 
         return {
             .camera = {
-                .view = glm::lookAt(glm::vec3(3.0f, 3.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(glm::vec3(3.0f, 2.0f, -3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
                 .vertical_fov_radians = glm::radians(45.0f),
                 .near_plane = 0.1f,
                 .bloom_strength = samples::BLOOM_STRENGTH
             },
-            .sun = { .light = { .direction = { -0.5f, -0.3f, -1.0f }, .intensity = 3.0f } },
+            .sun = { .light = { .direction = { -0.5f, -1.0f, 0.3f }, .intensity = 3.0f } },
             .sky = { .zenith_radiance = { 0.05f, 0.10f, 0.25f }, .horizon_radiance = { 0.25f, 0.28f, 0.32f } },
             .draws = draws_
         };

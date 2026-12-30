@@ -10,7 +10,7 @@
 
 namespace {
 
-// World axes: X east, Y north, Z up.
+// World axes: X east, Y up, Z south.
 
 constexpr float start_hour = 4.0f;
 constexpr float hours_per_second = 1.0f;
@@ -27,7 +27,7 @@ glm::vec3 direction_to_sun(float hour) {
     const float hour_angle = (hour - 12.0f) / hours_per_day * glm::two_pi<float>();
     const float latitude = glm::radians(latitude_degrees);
     const float cos_hour_angle = std::cos(hour_angle);
-    return { -std::sin(hour_angle), -cos_hour_angle * std::sin(latitude), cos_hour_angle * std::cos(latitude) };
+    return { -std::sin(hour_angle), cos_hour_angle * std::cos(latitude), cos_hour_angle * std::sin(latitude) };
 }
 
 // The look at one sun elevation. Exposure is in stops, so it changes evenly from night to day.
@@ -85,9 +85,9 @@ SkyKey sky_key_for_elevation(float elevation_degrees) {
 constexpr glm::vec3 ground_albedo{ 0.20f, 0.21f, 0.14f };
 constexpr float ground_half_size = 10000.0f;
 
-glm::mat4 placed(glm::vec3 position, glm::vec3 scale, float z_rotation_degrees = 0.0f) {
+glm::mat4 placed(glm::vec3 position, glm::vec3 scale, float y_rotation_degrees = 0.0f) {
     const glm::mat4 translated = glm::translate(glm::mat4(1.0f), position);
-    const glm::mat4 rotated = glm::rotate(translated, glm::radians(z_rotation_degrees), glm::vec3(0.0f, 0.0f, 1.0f));
+    const glm::mat4 rotated = glm::rotate(translated, glm::radians(y_rotation_degrees), glm::vec3(0.0f, 1.0f, 0.0f));
     return glm::scale(rotated, scale);
 }
 
@@ -95,7 +95,7 @@ glm::mat4 placed(glm::vec3 position, glm::vec3 scale, float z_rotation_degrees =
 // the sun rises and climbs through the morning, so the sun is in view from sunrise until about 08:40.
 constexpr float view_heading_degrees = 115.0f;
 
-const glm::mat4 layout_to_world = glm::rotate(glm::mat4(1.0f), glm::radians(-view_heading_degrees), glm::vec3(0.0f, 0.0f, 1.0f));
+const glm::mat4 layout_to_world = glm::rotate(glm::mat4(1.0f), glm::radians(-view_heading_degrees), glm::vec3(0.0f, 1.0f, 0.0f));
 
 class SkySample final : public samples::Sample {
 public:
@@ -112,10 +112,10 @@ public:
 
         draws_ = {
             vkr::Draw{ .mesh = ground, .material = ground_material },
-            vkr::Draw{ .mesh = sphere, .material = mirror_steel, .transform = placed({ -1.8f, 0.5f, 1.0f }, glm::vec3(1.0f)) },
-            vkr::Draw{ .mesh = sphere, .material = rough_white, .transform = placed({ 1.9f, 1.0f, 0.8f }, glm::vec3(0.8f)) },
-            vkr::Draw{ .mesh = cube, .material = orange_paint, .transform = placed({ 0.2f, -2.2f, 0.5f }, glm::vec3(1.0f), 30.0f) },
-            vkr::Draw{ .mesh = cube, .material = grey_concrete, .transform = placed({ 4.2f, 3.5f, 2.0f }, { 0.6f, 0.6f, 4.0f }) }
+            vkr::Draw{ .mesh = sphere, .material = mirror_steel, .transform = placed({ -1.8f, 1.0f, -0.5f }, glm::vec3(1.0f)) },
+            vkr::Draw{ .mesh = sphere, .material = rough_white, .transform = placed({ 1.9f, 0.8f, -1.0f }, glm::vec3(0.8f)) },
+            vkr::Draw{ .mesh = cube, .material = orange_paint, .transform = placed({ 0.2f, 0.5f, 2.2f }, glm::vec3(1.0f), 30.0f) },
+            vkr::Draw{ .mesh = cube, .material = grey_concrete, .transform = placed({ 4.2f, 2.0f, -3.5f }, { 0.6f, 4.0f, 0.6f }) }
         };
         for (vkr::Draw& draw : draws_) {
             draw.transform = layout_to_world * draw.transform;
@@ -125,14 +125,14 @@ public:
     vkr::FrameDesc build_frame(float time_seconds) override {
         const float hour = std::fmod(start_hour + time_seconds * hours_per_second, hours_per_day);
         const glm::vec3 to_sun = direction_to_sun(hour);
-        const SkyKey key = sky_key_for_elevation(glm::degrees(std::asin(to_sun.z)));
+        const SkyKey key = sky_key_for_elevation(glm::degrees(std::asin(to_sun.y)));
 
         // Eye height, looking slightly up so the horizon sits in the lower third.
-        const glm::vec3 eye = layout_to_world * glm::vec4(0.0f, -8.0f, 1.7f, 1.0f);
-        const glm::vec3 forward = layout_to_world * glm::vec4(0.0f, 1.0f, 0.155f, 0.0f);
+        const glm::vec3 eye = layout_to_world * glm::vec4(0.0f, 1.7f, 8.0f, 1.0f);
+        const glm::vec3 forward = layout_to_world * glm::vec4(0.0f, 0.155f, -1.0f, 0.0f);
         return {
             .camera = {
-                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 1.0f, 0.0f)),
                 .vertical_fov_radians = glm::radians(50.0f),
                 .near_plane = 0.1f,
                 .exposure = std::exp2(key.exposure_stops),

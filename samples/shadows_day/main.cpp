@@ -45,7 +45,7 @@ float exposure(float time_seconds) {
 glm::vec3 direction_to_sun(float time_seconds) {
     const float elevation = sun_elevation(time_seconds);
     const float azimuth = glm::radians(sun_azimuth_degrees + sun_azimuth_drift_degrees * std::sin(loop_phase(time_seconds)));
-    return { std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation), std::sin(elevation) };
+    return { std::sin(azimuth) * std::cos(elevation), std::sin(elevation), -std::cos(azimuth) * std::cos(elevation) };
 }
 
 class ShadowsDaySample final : public samples::Sample {
@@ -60,12 +60,12 @@ public:
 
         // A slow sideways dolly, to judge by eye whether shadow edges crawl when the camera moves.
         // Raised, looking down, so the ground where most shadows fall is not foreshortened.
-        const glm::vec3 eye{ 1.5f * std::sin(loop_phase(time_seconds)), -11.0f, 5.0f };
-        const glm::vec3 forward{ 0.0f, 1.0f, -0.33f };
+        const glm::vec3 eye{ 1.5f * std::sin(loop_phase(time_seconds)), 5.0f, 11.0f };
+        const glm::vec3 forward{ 0.0f, -0.33f, -1.0f };
 
         return {
             .camera = {
-                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 1.0f, 0.0f)),
                 .vertical_fov_radians = glm::radians(55.0f),
                 .near_plane = 0.1f,
                 .exposure = exposure(time_seconds),

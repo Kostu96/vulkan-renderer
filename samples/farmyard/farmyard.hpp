@@ -8,15 +8,15 @@
 
 namespace samples::farmyard {
 
-// World axes: X east, Y north, Z up. A yard with an open shed to the north, a fence of posts on the
+// World axes: X east, Y up, Z south. A yard with an open shed to the north, a fence of posts on the
 // west side, a pole, a sphere, a tilted slab and a box "vehicle" that drives east and west in front of
 // the shed.
 
 inline constexpr glm::vec3 ground_albedo{ 0.20f, 0.21f, 0.14f };
 // The center of the shed's floor; its open side faces south.
-inline constexpr glm::vec3 shed_position{ 4.5f, 7.0f, 0.0f };
+inline constexpr glm::vec3 shed_position{ 4.5f, 0.0f, -7.0f };
 inline constexpr float shed_height = 3.0f;
-inline constexpr glm::vec3 vehicle_size{ 4.0f, 1.8f, 1.4f };
+inline constexpr glm::vec3 vehicle_size{ 4.0f, 1.4f, 1.8f };
 
 struct Scene {
     std::vector<vkr::Draw> draws;

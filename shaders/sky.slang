@@ -42,7 +42,7 @@ float3 sun_radiance(float3 direction) {
 float4 frag_main(VertexOutput input) : SV_Target {
     const float3 direction = normalize(input.view_direction);
     float3 radiance = sky_radiance(direction);
-    if (direction.z >= 0.0) {
+    if (direction.y >= 0.0) {
         radiance += sun_radiance(direction);
     }
 

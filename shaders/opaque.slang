@@ -157,8 +157,8 @@ float3 ambient_specular_reflectance(float3 f0, float roughness, float n_dot_v) {
 // horizon softens over about alpha, and as alpha reaches 1 the result becomes the cosine-weighted
 // average that diffuse surfaces see.
 float3 ambient_specular_radiance(float3 reflection, float alpha) {
-    const float sky_weight = smoothstep(-alpha, alpha, reflection.z);
-    const float3 sharp = lerp(frame.ground_radiance, sky_gradient_radiance(saturate(reflection.z)), sky_weight);
+    const float sky_weight = smoothstep(-alpha, alpha, reflection.y);
+    const float3 sharp = lerp(frame.ground_radiance, sky_gradient_radiance(saturate(reflection.y)), sky_weight);
     const float3 blurred = ambient_irradiance(reflection) / PI;
     return lerp(sharp, blurred, alpha);
 }

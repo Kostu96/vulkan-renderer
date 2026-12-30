@@ -433,7 +433,7 @@ GpuShadowView fit_directional_shadow_view(const Camera& camera,
     const glm::vec3 camera_forward = -glm::vec3{ camera_to_world[2] };
     const glm::vec3 center = glm::vec3{ camera_to_world[3] } + camera_forward * center_distance;
 
-    const glm::vec3 up = std::abs(light_direction.z) < 0.99f ? glm::vec3{ 0.0f, 0.0f, 1.0f } : glm::vec3{ 0.0f, 1.0f, 0.0f };
+    const glm::vec3 up = std::abs(light_direction.y) < 0.99f ? glm::vec3{ 0.0f, 1.0f, 0.0f } : glm::vec3{ 0.0f, 0.0f, -1.0f };
     const glm::mat4 light_rotation = glm::lookAt(glm::vec3{ 0.0f }, light_direction, up);
 
     const float texel_size = 2.0f * radius / static_cast<float>(shadow_map_size);
@@ -484,25 +484,25 @@ struct FrameUniforms {
 };
 
 // Must match sky_gradient() in shaders/modules/sky_lighting.slang.
-double sky_gradient(SkyGradient gradient, double z) {
+double sky_gradient(SkyGradient gradient, double y) {
     switch (gradient) {
     case SkyGradient::SquareRoot:
-        return std::sqrt(z);
+        return std::sqrt(y);
     case SkyGradient::Linear:
-        return z;
+        return y;
     case SkyGradient::Cubic:
         break;
     }
 
-    const double below_zenith = 1.0 - z;
+    const double below_zenith = 1.0 - y;
     return 1.0 - below_zenith * below_zenith * below_zenith;
 }
 
-// A sky with radiance horizon + (zenith - horizon) * t(z), z = sin(elevation), gives a surface facing up
+// A sky with radiance horizon + (zenith - horizon) * t(y), y = sin(elevation), gives a surface facing up
 // the irradiance pi * (horizon + (zenith - horizon) * up) and a surface facing sideways the irradiance
 // pi * (horizon / 2 + (zenith - horizon) * side), where
-//   up = 2 * integral of t(z) * z dz over [0, 1]
-//   side = 2 / pi * integral of t(z) * sqrt(1 - z^2) dz over [0, 1].
+//   up = 2 * integral of t(y) * y dy over [0, 1]
+//   side = 2 / pi * integral of t(y) * sqrt(1 - y^2) dy over [0, 1].
 struct SkyGradientIntegrals {
     float up;
     float side;
@@ -513,10 +513,10 @@ SkyGradientIntegrals integrate_sky_gradient(SkyGradient gradient) {
     double up = 0.0;
     double side = 0.0;
     for (int step = 0; step < steps; ++step) {
-        const double z = (step + 0.5) / steps;
-        const double t = sky_gradient(gradient, z);
-        up += t * z;
-        side += t * std::sqrt(1.0 - z * z);
+        const double y = (step + 0.5) / steps;
+        const double t = sky_gradient(gradient, y);
+        up += t * y;
+        side += t * std::sqrt(1.0 - y * y);
     }
 
     return { .up = static_cast<float>(2.0 * up / steps),
@@ -549,7 +549,7 @@ FrameUniforms make_frame_uniforms(const FrameDesc& frame,
     const glm::vec3 sky_irradiance_side = pi * (0.5f * sky.horizon_radiance + sky_gradient_range * sky_integrals.side);
 
     // The ground is lit by the whole sky and, as long as there are no shadows, by the sun everywhere.
-    const glm::vec3 ground_irradiance = sky_irradiance_up + sun_irradiance * std::max(-sun_direction.z, 0.0f);
+    const glm::vec3 ground_irradiance = sky_irradiance_up + sun_irradiance * std::max(-sun_direction.y, 0.0f);
     const glm::vec3 ground_radiance = sky.ground_albedo * ground_irradiance / pi;
 
     const glm::mat4 view_projection = make_projection(frame.camera, extent) * frame.camera.view;

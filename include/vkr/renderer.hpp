@@ -12,7 +12,7 @@
 
 namespace vkr {
 
-// World space is right-handed with Z up, as in Blender.
+// World space is right-handed with Y up, as in glTF.
 
 struct Vertex {
     glm::vec3 position;
@@ -116,13 +116,13 @@ struct Sky {
     glm::vec3 ground_albedo{ 0.2f };
 };
 
-// How the sky blends from the horizon color (0) to the zenith color (1) with z = sin(elevation).
+// How the sky blends from the horizon color (0) to the zenith color (1) with y = sin(elevation).
 enum class SkyGradient {
-    // 1 - (1 - z)^3: a low horizon band, almost all zenith color above 30 degrees.
+    // 1 - (1 - y)^3: a low horizon band, almost all zenith color above 30 degrees.
     Cubic,
-    // sqrt(z): changes gradually all the way up.
+    // sqrt(y): changes gradually all the way up.
     SquareRoot,
-    // z: the horizon color reaches high, a hazy look.
+    // y: the horizon color reaches high, a hazy look.
     Linear
 };
 

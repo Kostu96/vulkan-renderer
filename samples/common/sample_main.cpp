@@ -20,8 +20,50 @@
 #include <print>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace {
+
+// The samples still lay out their scenes with Z up. This turns a frame by -90 degrees about X into the
+// renderer's Y-up world; the matrix entries are 0 and +-1, so the conversion is exact.
+const glm::mat4 Z_UP_TO_Y_UP{ glm::vec4{ 1.0f, 0.0f, 0.0f, 0.0f }, glm::vec4{ 0.0f, 0.0f, -1.0f, 0.0f },
+                              glm::vec4{ 0.0f, 1.0f, 0.0f, 0.0f }, glm::vec4{ 0.0f, 0.0f, 0.0f, 1.0f } };
+const glm::mat4 Y_UP_TO_Z_UP = glm::transpose(Z_UP_TO_Y_UP);
+
+glm::vec3 to_y_up_point(glm::vec3 point) {
+    return Z_UP_TO_Y_UP * glm::vec4{ point, 1.0f };
+}
+
+glm::vec3 to_y_up_direction(glm::vec3 direction) {
+    return Z_UP_TO_Y_UP * glm::vec4{ direction, 0.0f };
+}
+
+vkr::FrameDesc to_y_up(vkr::FrameDesc frame) {
+    static std::vector<vkr::Draw> draws;
+    static std::vector<vkr::PointLight> point_lights;
+    static std::vector<vkr::SpotLight> spot_lights;
+
+    draws.assign(frame.draws.begin(), frame.draws.end());
+    for (vkr::Draw& draw : draws) {
+        draw.transform = Z_UP_TO_Y_UP * draw.transform;
+    }
+    point_lights.assign(frame.point_lights.begin(), frame.point_lights.end());
+    for (vkr::PointLight& light : point_lights) {
+        light.position = to_y_up_point(light.position);
+    }
+    spot_lights.assign(frame.spot_lights.begin(), frame.spot_lights.end());
+    for (vkr::SpotLight& light : spot_lights) {
+        light.position = to_y_up_point(light.position);
+        light.direction = to_y_up_direction(light.direction);
+    }
+
+    frame.camera.view = frame.camera.view * Y_UP_TO_Z_UP;
+    frame.sun.light.direction = to_y_up_direction(frame.sun.light.direction);
+    frame.draws = draws;
+    frame.point_lights = point_lights;
+    frame.spot_lights = spot_lights;
+    return frame;
+}
 
 // Capturing runs advance time by a fixed step per frame, so a given frame always shows the same scene.
 constexpr float CAPTURE_TIME_STEP_SECONDS = 1.0f / 60.0f;
@@ -320,7 +362,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
     const bool is_last_frame = app->options.frame_limit && app->frame_index + 1 >= *app->options.frame_limit;
     try {
-        const vkr::FrameDesc frame = app->sample->build_frame(frame_time_seconds(*app));
+        const vkr::FrameDesc frame = to_y_up(app->sample->build_frame(frame_time_seconds(*app)));
         if (is_last_frame && app->options.captures()) {
             const auto image = app->renderer.render_and_capture(frame);
             if (!image) {

@@ -23,7 +23,7 @@ constexpr float exposure = 10.0f;
 constexpr glm::vec3 zenith_radiance{ 0.0015f, 0.0025f, 0.006f };
 constexpr glm::vec3 horizon_radiance{ 0.003f, 0.004f, 0.006f };
 
-constexpr glm::vec3 lamp_position = samples::farmyard::shed_position + glm::vec3(0.0f, 0.5f, samples::farmyard::shed_height - 0.4f);
+constexpr glm::vec3 lamp_position = samples::farmyard::shed_position + glm::vec3(0.0f, samples::farmyard::shed_height - 0.4f, -0.5f);
 constexpr glm::vec3 lamp_color{ 1.0f, 0.75f, 0.45f };
 constexpr float lamp_intensity = 1.5f;
 constexpr float lamp_range = 6.0f;
@@ -39,7 +39,7 @@ constexpr float headlight_intensity = 20.0f;
 constexpr float headlight_range = 25.0f;
 constexpr float headlight_height = 0.9f;
 constexpr float headlight_spacing = 1.2f;
-constexpr glm::vec3 headlight_lens_size{ 0.04f, 0.3f, 0.2f };
+constexpr glm::vec3 headlight_lens_size{ 0.04f, 0.2f, 0.3f };
 constexpr float headlight_lens_radiance = 30.0f;
 
 float vehicle_x(float time_seconds) {
@@ -56,7 +56,7 @@ public:
         const vkr::MaterialHandle lens = renderer.create_material({ .base_color = glm::vec3(1.0f), .emissive = headlight_lens_radiance * headlight_color });
 
         scene_.draws.push_back({ .mesh = scene_.cube, .material = bulb,
-                                 .transform = samples::farmyard::box(lamp_position - glm::vec3(0.0f, 0.0f, 0.5f * bulb_size), glm::vec3(bulb_size)) });
+                                 .transform = samples::farmyard::box(lamp_position - glm::vec3(0.0f, 0.5f * bulb_size, 0.0f), glm::vec3(bulb_size)) });
         first_lens_ = scene_.draws.size();
         for (std::size_t side = 0; side < spot_lights_.size(); ++side) {
             scene_.draws.push_back({ .mesh = scene_.cube, .material = lens });
@@ -68,12 +68,12 @@ public:
         scene_.draws[scene_.vehicle].transform = samples::farmyard::vehicle_transform(x);
 
         const float turn = glm::radians(headlight_turn_degrees);
-        const glm::vec3 headlight_direction = glm::normalize(glm::vec3(-std::cos(turn), std::sin(turn), -0.12f));
+        const glm::vec3 headlight_direction = glm::normalize(glm::vec3(-std::cos(turn), -0.12f, -std::sin(turn)));
         for (std::size_t side = 0; side < spot_lights_.size(); ++side) {
-            const float y = (side == 0 ? -0.5f : 0.5f) * headlight_spacing;
-            const glm::vec3 lens_center{ x - 0.5f * samples::farmyard::vehicle_size.x, y, headlight_height };
+            const float z = (side == 0 ? 0.5f : -0.5f) * headlight_spacing;
+            const glm::vec3 lens_center{ x - 0.5f * samples::farmyard::vehicle_size.x, headlight_height, z };
             scene_.draws[first_lens_ + side].transform =
-                samples::farmyard::box(lens_center - glm::vec3(0.0f, 0.0f, 0.5f * headlight_lens_size.z), headlight_lens_size);
+                samples::farmyard::box(lens_center - glm::vec3(0.0f, 0.5f * headlight_lens_size.y, 0.0f), headlight_lens_size);
             // Just outside the lens, so the lens's own faces don't hide the light.
             spot_lights_[side] = { .position = lens_center - glm::vec3(headlight_lens_size.x, 0.0f, 0.0f),
                                    .direction = headlight_direction,
@@ -86,12 +86,12 @@ public:
 
         // West of and behind the day camera, so both the fence the headlights point at and the shed are
         // in view.
-        const glm::vec3 eye{ -2.5f, -14.0f, 5.5f };
-        const glm::vec3 forward{ -0.05f, 1.0f, -0.33f };
+        const glm::vec3 eye{ -2.5f, 5.5f, 14.0f };
+        const glm::vec3 forward{ -0.05f, -0.33f, -1.0f };
 
         return {
             .camera = {
-                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 1.0f, 0.0f)),
                 .vertical_fov_radians = glm::radians(55.0f),
                 .near_plane = 0.1f,
                 .exposure = exposure,

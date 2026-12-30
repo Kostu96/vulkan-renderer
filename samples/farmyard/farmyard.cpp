@@ -35,22 +35,22 @@ Scene create_scene(vkr::Renderer& renderer) {
     Scene scene{
         .draws = {
             vkr::Draw{ .mesh = ground, .material = grass },
-            vkr::Draw{ .mesh = cube, .material = barn_red, .transform = box(shed + glm::vec3(0.0f, 2.0f, 0.0f), { 5.0f, 0.2f, shed_height }) },
-            vkr::Draw{ .mesh = cube, .material = barn_red, .transform = box(shed + glm::vec3(-2.4f, 0.0f, 0.0f), { 0.2f, 4.0f, shed_height }) },
-            vkr::Draw{ .mesh = cube, .material = barn_red, .transform = box(shed + glm::vec3(2.4f, 0.0f, 0.0f), { 0.2f, 4.0f, shed_height }) },
-            vkr::Draw{ .mesh = cube, .material = galvanized_steel, .transform = box(shed + glm::vec3(0.0f, -0.3f, shed_height), { 5.6f, 5.0f, 0.1f }) },
+            vkr::Draw{ .mesh = cube, .material = barn_red, .transform = box(shed + glm::vec3(0.0f, 0.0f, -2.0f), { 5.0f, shed_height, 0.2f }) },
+            vkr::Draw{ .mesh = cube, .material = barn_red, .transform = box(shed + glm::vec3(-2.4f, 0.0f, 0.0f), { 0.2f, shed_height, 4.0f }) },
+            vkr::Draw{ .mesh = cube, .material = barn_red, .transform = box(shed + glm::vec3(2.4f, 0.0f, 0.0f), { 0.2f, shed_height, 4.0f }) },
+            vkr::Draw{ .mesh = cube, .material = galvanized_steel, .transform = box(shed + glm::vec3(0.0f, shed_height, 0.3f), { 5.6f, 0.1f, 5.0f }) },
             // A thin pole shows whether its shadow stays attached at the base.
-            vkr::Draw{ .mesh = cube, .material = weathered_wood, .transform = box({ -0.5f, 3.5f, 0.0f }, { 0.15f, 0.15f, 4.0f }) },
+            vkr::Draw{ .mesh = cube, .material = weathered_wood, .transform = box({ -0.5f, 0.0f, -3.5f }, { 0.15f, 4.0f, 0.15f }) },
             // A sphere and a ramp: surfaces that turn away from the sun gradually, where acne appears first.
-            vkr::Draw{ .mesh = sphere, .material = rough_white, .transform = glm::translate(glm::mat4(1.0f), glm::vec3(-3.0f, 5.5f, 1.0f)) },
-            vkr::Draw{ .mesh = cube, .material = grey_concrete, .transform = box({ -3.5f, -3.5f, 0.0f }, { 2.0f, 3.0f, 0.2f }, 30.0f) }
+            vkr::Draw{ .mesh = sphere, .material = rough_white, .transform = glm::translate(glm::mat4(1.0f), glm::vec3(-3.0f, 1.0f, -5.5f)) },
+            vkr::Draw{ .mesh = cube, .material = grey_concrete, .transform = box({ -3.5f, 0.0f, 3.5f }, { 2.0f, 0.2f, 3.0f }, 30.0f) }
         },
         .vehicle = 0,
         .cube = cube
     };
     for (int post = 0; post < fence_posts; ++post) {
-        const glm::vec3 base{ -9.5f, -6.0f + fence_post_spacing * static_cast<float>(post), 0.0f };
-        scene.draws.push_back({ .mesh = cube, .material = weathered_wood, .transform = box(base, { 0.12f, 0.12f, 1.2f }) });
+        const glm::vec3 base{ -9.5f, 0.0f, 6.0f - fence_post_spacing * static_cast<float>(post) };
+        scene.draws.push_back({ .mesh = cube, .material = weathered_wood, .transform = box(base, { 0.12f, 1.2f, 0.12f }) });
     }
     scene.vehicle = scene.draws.size();
     scene.draws.push_back({ .mesh = cube, .material = vehicle_paint, .transform = vehicle_transform(0.0f) });
@@ -61,7 +61,7 @@ glm::mat4 box(glm::vec3 base, glm::vec3 size, float tilt_degrees) {
     glm::mat4 transform = glm::translate(glm::mat4(1.0f), base);
     transform = glm::rotate(transform, glm::radians(tilt_degrees), glm::vec3(1.0f, 0.0f, 0.0f));
     transform = glm::scale(transform, size);
-    return glm::translate(transform, glm::vec3(0.0f, 0.0f, 0.5f));
+    return glm::translate(transform, glm::vec3(0.0f, 0.5f, 0.0f));
 }
 
 glm::mat4 vehicle_transform(float x) {

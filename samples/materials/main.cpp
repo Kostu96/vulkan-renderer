@@ -41,8 +41,8 @@ public:
                     .metallic = material_rows[row].metallic
                 });
                 const glm::vec3 position{ (static_cast<float>(column) - column_center) * sphere_spacing,
-                                          0.0f,
-                                          (row_center - static_cast<float>(row)) * sphere_spacing };
+                                          (row_center - static_cast<float>(row)) * sphere_spacing,
+                                          0.0f };
                 draws_.push_back({ .mesh = sphere_, .material = material, .transform = glm::translate(glm::mat4(1.0f), position) });
             }
         }
@@ -51,12 +51,12 @@ public:
     vkr::FrameDesc build_frame(float) override {
         return {
             .camera = {
-                .view = glm::lookAt(glm::vec3(0.0f, -13.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
+                .view = glm::lookAt(glm::vec3(0.0f, 0.0f, 13.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
                 .vertical_fov_radians = glm::radians(30.0f),
                 .near_plane = 0.1f,
                 .bloom_strength = samples::BLOOM_STRENGTH
             },
-            .sun = { .light = { .direction = { 0.5f, 0.6f, -0.6f }, .intensity = 3.0f } },
+            .sun = { .light = { .direction = { 0.5f, -0.6f, -0.6f }, .intensity = 3.0f } },
             .sky = { .zenith_radiance = { 0.05f, 0.10f, 0.25f }, .horizon_radiance = { 0.25f, 0.28f, 0.32f } },
             .draws = draws_
         };

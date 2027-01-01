@@ -90,7 +90,6 @@ if(WIN32)
 endif()
 
 add_library(vulkan-renderer STATIC
-    CMakeLists.txt
     ${PUBLIC_HEADERS}
     ${PRIVATE_SOURCES}
 )

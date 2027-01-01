@@ -2,7 +2,7 @@
 #include "utils/non_copyable.hpp"
 #include "vkr/window_handle.hpp"
 
-#include <volk/volk.h>
+#include <volk.h>
 
 #include <span>
 

@@ -1,4 +1,5 @@
 #include "vkr/renderer.hpp"
+
 #include "shaders/bloom_downsample.spv.hpp"
 #include "shaders/bloom_upsample.spv.hpp"
 #include "shaders/opaque.spv.hpp"
@@ -37,24 +38,15 @@ constexpr VkFormat HDR_COLOR_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float REVERSE_Z_FAR_DEPTH = 0.0f;
 constexpr uint32_t MAX_MATERIALS = 4096;
 constexpr uint32_t INITIAL_DRAW_CAPACITY = 1024;
-// Every lit pixel loops over all local lights, so the count is capped to keep that cost bounded.
 constexpr uint32_t MAX_LOCAL_LIGHTS = 64;
-// The bloom chain halves until its smallest mip's short side would drop below this, so the widest
-// blur covers the same share of the screen at any resolution.
+// The bloom chain halves until its smallest mip's short side would drop below this.
 constexpr uint32_t BLOOM_MIN_MIP_SIZE = 8;
 constexpr uint32_t MAX_BLOOM_MIP_LEVELS = 16;
-// Shadow map depth is linear in an orthographic projection, so 16 bits resolve about 1.5 cm over a
-// 1 km deep view.
 constexpr VkFormat SHADOW_MAP_FORMAT = VK_FORMAT_D16_UNORM;
 constexpr float SHADOW_MAP_CLEAR_DEPTH = 1.0f;
 // Must match MAX_SHADOW_VIEWS in shaders/modules/frame_uniforms.slang.
 constexpr uint32_t MAX_SHADOW_VIEWS = 4;
 constexpr uint32_t SUN_CASCADE_COUNT = 1;
-// A surface's own depth in the shadow map is quantized and filtered over several texels, so without a
-// margin half of it shadows itself (acne). The shadow pass pushes depth away from the light by the
-// constant (in D16 steps) plus the slope factor times the polygon's depth slope, which grows as the
-// light grazes the surface; the scene pass looks the receiver up from a point moved off the surface
-// along its normal by this many texels, scaled down as the surface faces the light.
 constexpr float SHADOW_DEPTH_BIAS_CONSTANT = 1.0f;
 constexpr float SHADOW_DEPTH_BIAS_SLOPE = 3.0f;
 constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
@@ -85,9 +77,7 @@ std::vector<const char*> get_required_layers(bool enable_validation) {
     return layers;
 }
 
-// The validation layer leaves these checks off by default. Synchronization validation reports missing
-// or wrong barriers; best practices reports legal but slow or fragile API use. Vendor-specific best
-// practices stay off: their advice conflicts with deliberate choices such as D32 reverse-Z depth.
+// The validation layer leaves these checks off by default.
 constexpr VkBool32 LAYER_SETTING_ON = VK_TRUE;
 const std::array validation_layer_settings = {
     VkLayerSettingEXT{ VALIDATION_LAYER_NAME, "validate_sync", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &LAYER_SETTING_ON },
@@ -163,7 +153,6 @@ bool meets_requirements(const vlk::PhysicalDevice& physical_device) {
                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 }
 
-// Discrete GPUs are usually the fastest, CPU implementations the slowest.
 int device_type_rank(VkPhysicalDeviceType type) {
     switch (type) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
@@ -179,8 +168,6 @@ int device_type_rank(VkPhysicalDeviceType type) {
     }
 }
 
-// Of the devices that meet the requirements, picks the best ranked type. Ties go to the device the
-// loader lists first.
 DeviceSelection select_device(const vlk::Instance& instance, VkSurfaceKHR surface) {
     std::optional<DeviceSelection> selection;
     int selected_rank = -1;
@@ -796,7 +783,7 @@ public:
 
     MeshHandle create_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices);
 
-    MaterialHandle create_material(const Material& material);
+    MaterialHandle create_material(const MaterialDesc& desc);
 
     void render(const FrameDesc& frame);
 
@@ -1001,16 +988,16 @@ MeshHandle Renderer::Impl::create_mesh(std::span<const Vertex> vertices, std::sp
     return { static_cast<std::uint32_t>(meshes_.size() - 1) };
 }
 
-MaterialHandle Renderer::Impl::create_material(const Material& material) {
+MaterialHandle Renderer::Impl::create_material(const MaterialDesc& desc) {
     if (material_count_ == MAX_MATERIALS) {
         throw std::length_error{ "Material limit reached." };
     }
 
     const GpuMaterial gpu_material{
-        .base_color = material.base_color,
-        .roughness = material.roughness,
-        .emissive = material.emissive,
-        .metallic = material.metallic
+        .base_color = desc.base_color,
+        .roughness = desc.roughness,
+        .emissive = desc.emissive,
+        .metallic = desc.metallic
     };
     upload_to_buffer(vk_material_buffer_, &gpu_material, sizeof(GpuMaterial), material_count_ * sizeof(GpuMaterial));
 
@@ -1764,8 +1751,8 @@ MeshHandle Renderer::create_mesh(std::span<const Vertex> vertices, std::span<con
     return impl_->create_mesh(vertices, indices);
 }
 
-MaterialHandle Renderer::create_material(const Material& material) {
-    return impl_->create_material(material);
+MaterialHandle Renderer::create_material(const MaterialDesc& desc) {
+    return impl_->create_material(desc);
 }
 
 void Renderer::render(const FrameDesc& frame) {

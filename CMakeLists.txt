@@ -29,6 +29,36 @@ if(NOT TARGET glm::glm)
     endblock()
 endif()
 
+if(NOT TARGET volk::volk_headers)
+    block()
+        set(CMAKE_FOLDER third_party)
+        set(VOLK_HEADERS_ONLY ON)
+        set(VOLK_PULL_IN_VULKAN OFF)
+        FetchContent_Declare(
+            volk
+            EXCLUDE_FROM_ALL
+            GIT_REPOSITORY "https://github.com/zeux/volk.git"
+            GIT_TAG "vulkan-sdk-1.4.341.0"
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(volk)
+    endblock()
+endif()
+
+if(NOT TARGET GPUOpen::VulkanMemoryAllocator)
+    block()
+        set(CMAKE_FOLDER third_party)
+        FetchContent_Declare(
+            VulkanMemoryAllocator
+            EXCLUDE_FROM_ALL
+            GIT_REPOSITORY "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git"
+            GIT_TAG "v3.4.0"
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(VulkanMemoryAllocator)
+    endblock()
+endif()
+
 find_package(Vulkan REQUIRED)
 
 set(PUBLIC_HEADERS
@@ -107,8 +137,6 @@ target_include_directories(vulkan-renderer
         include
     PRIVATE
         src
-        third_party/vma/include
-        third_party/volk/include
 )
 
 target_link_libraries(vulkan-renderer
@@ -116,6 +144,8 @@ target_link_libraries(vulkan-renderer
         glm::glm
     PRIVATE
         Vulkan::Headers
+        volk::volk_headers
+        GPUOpen::VulkanMemoryAllocator
 )
 
 if(WIN32)

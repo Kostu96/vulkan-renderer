@@ -1,7 +1,7 @@
 #pragma once
 #include "utils/non_copyable.hpp"
 
-#include <volk/volk.h>
+#include <volk.h>
 
 #include <span>
 #include <vector>

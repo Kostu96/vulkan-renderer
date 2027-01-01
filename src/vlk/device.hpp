@@ -3,7 +3,7 @@
 #include "vlk/physical_device.hpp"
 #include "vlk/queue.hpp"
 
-#include <volk/volk.h>
+#include <volk.h>
 
 #include <span>
 
